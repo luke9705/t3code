@@ -423,6 +423,7 @@ export interface ChatComposerProps {
   piGoalState?: "active" | "paused" | null;
   piTrackingState?: "active" | "paused" | null;
   onTogglePiMode?: (command: "/plan on" | "/plan off") => void;
+  onBackgroundPiWork?: () => Promise<void>;
   activePendingIsResponding: boolean;
   respondingRequestIds: RuntimeRequestId[];
 
@@ -2573,6 +2574,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const onComposerCommandKey = (key: string, event: KeyboardEvent, isTaskItem?: boolean) => {
     if (
+      props.onBackgroundPiWork &&
+      event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      !event.shiftKey &&
+      !event.isComposing &&
+      (key.toLowerCase() === "b" || event.code === "KeyB")
+    ) {
+      if (!event.repeat) void props.onBackgroundPiWork();
+      return true;
+    }
+    if (
       key === "Tab" &&
       event.shiftKey &&
       !event.altKey &&
@@ -2591,7 +2604,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       !activePendingApproval &&
       pendingUserInputs.length === 0
     ) {
-      if (!event.repeat) props.onTogglePiMode(props.piMode === "plan" ? "/plan off" : "/plan on");
+      if (!event.repeat) {
+        onTypingGuardSend();
+        props.onTogglePiMode(props.piMode === "plan" ? "/plan off" : "/plan on");
+      }
       return true;
     }
     if (key === "Escape" && composerSendHeld && !event.isComposing) {
@@ -3669,7 +3685,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     pendingUserInputs.length === 0 ? (
       <ComposerControl
         type="button"
-        onClick={() => props.onTogglePiMode?.(activePiMode === "plan" ? "/plan off" : "/plan on")}
+        onClick={() => {
+          onTypingGuardSend();
+          props.onTogglePiMode?.(activePiMode === "plan" ? "/plan off" : "/plan on");
+        }}
         aria-pressed={activePiMode === "plan"}
         aria-label={activePiMode === "plan" ? gt("Plan mode") : gt("Build mode")}
       >

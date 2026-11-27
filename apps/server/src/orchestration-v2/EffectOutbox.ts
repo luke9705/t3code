@@ -346,7 +346,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         available,
         Array.from({ length: Math.min(64, Math.max(0, Math.floor(count))) }, () => undefined),
       ).pipe(Effect.asVoid);
-    // Retry backoff must block later effects so turns cannot race a pending rollback.
+    // Keep thread effects in order, except a Pi mode command can be awaiting its own dialog answer.
     const claimableCandidatePredicate = (
       availableBefore?: string,
       excludeRestartContinuations = false,
@@ -363,6 +363,20 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           SELECT 1
           FROM orchestration_v2_effect_outbox AS active
           WHERE active.thread_id = candidate.thread_id
+            AND NOT (
+              candidate.effect_type = 'runtime-request.respond'
+              AND (active.effect_type = 'provider-session.apply-pi-mode' OR active.status = 'pending')
+              AND active.effect_type != 'runtime-request.respond'
+              AND EXISTS (
+                SELECT 1
+                FROM orchestration_v2_effect_outbox AS mode
+                WHERE mode.thread_id = candidate.thread_id
+                  AND mode.status = 'running'
+                  AND mode.effect_type = 'provider-session.apply-pi-mode'
+                  AND json_extract(mode.payload_json, '$.providerSessionId') =
+                    json_extract(candidate.payload_json, '$.providerSessionId')
+              )
+            )
             AND (
               active.status = 'running'
               OR (
