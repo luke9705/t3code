@@ -4,6 +4,7 @@ import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
+import { PRODUCT_NAME } from "../../../packages/shared/src/productBrand.ts";
 import { ensureElectronRuntime } from "./ensure-electron-runtime.mjs";
 
 const isDevelopment = Boolean(process.env.VITE_DEV_SERVER_URL);
@@ -13,13 +14,15 @@ const repoRoot = NodePath.resolve(desktopDir, "..", "..");
 const devBundleIdSuffix = NodePath.basename(repoRoot)
   .toLowerCase()
   .replaceAll(/[^a-z0-9]+/g, "");
-const APP_DISPLAY_NAME = isDevelopment ? "T3 Code (Dev)" : "T3 Code (Beta)";
+const stage = isDevelopment ? "Dev" : "Beta";
+const APP_DISPLAY_NAME = `${PRODUCT_NAME} (${stage})`;
+const APP_BUNDLE_NAME = `T3 Code (${stage})`;
 const APP_BUNDLE_ID = isDevelopment
   ? `com.t3tools.t3code.dev.${devBundleIdSuffix || "local"}`
   : "com.t3tools.t3code";
 const APP_PROTOCOL_SCHEMES = isDevelopment ? ["t3code-dev"] : ["t3code"];
 const LAUNCHER_VERSION = 20;
-const piCodeIconPngPath = NodePath.join(repoRoot, "assets", "pi-code", "macos-1024.png");
+const productIconPngPath = NodePath.join(repoRoot, "assets", "l3", "macos-1024.png");
 // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone launcher script has no Effect runtime.
 const hostPlatform = NodeOS.platform();
 
@@ -191,8 +194,8 @@ function registerMacLauncherBundle(appBundlePath) {
 }
 
 function ensureMacIconIcns(runtimeDir) {
-  const sourceIconPath = piCodeIconPngPath;
-  const generatedIconPath = NodePath.join(runtimeDir, "pi-code.icns");
+  const sourceIconPath = productIconPngPath;
+  const generatedIconPath = NodePath.join(runtimeDir, "l3.icns");
   NodeFS.mkdirSync(runtimeDir, { recursive: true });
 
   if (!NodeFS.existsSync(sourceIconPath)) {
@@ -247,9 +250,8 @@ function resolveMacBundleInfoPlistStrings(executableName) {
     CFBundleIdentifier: APP_BUNDLE_ID,
     CFBundleExecutable: executableName,
     CFBundleIconFile: "icon.icns",
-    NSScreenCaptureUsageDescription:
-      "T3 Code captures the active window when you use the snapshot shortcut.",
-    NSDocumentsFolderUsageDescription: "T3 Code reads project files you open in the desktop app.",
+    NSScreenCaptureUsageDescription: `${PRODUCT_NAME} captures the active window when you use the snapshot shortcut.`,
+    NSDocumentsFolderUsageDescription: `${PRODUCT_NAME} reads project files you open in the desktop app.`,
   };
 }
 
@@ -311,7 +313,7 @@ function readJson(path) {
   }
 }
 
-export function resolveMacLauncherPaths(appBundlePath, displayName = APP_DISPLAY_NAME) {
+export function resolveMacLauncherPaths(appBundlePath, displayName = APP_BUNDLE_NAME) {
   const executableDir = NodePath.posix.join(appBundlePath, "Contents", "MacOS");
   const launcherExecutableName = `${displayName} Launcher`;
   return {
@@ -324,7 +326,7 @@ export function resolveMacLauncherPaths(appBundlePath, displayName = APP_DISPLAY
 function buildMacLauncher(electronBinaryPath) {
   const sourceAppBundlePath = NodePath.resolve(NodePath.dirname(electronBinaryPath), "../..");
   const runtimeDir = NodePath.join(desktopDir, ".electron-runtime");
-  const targetAppBundlePath = NodePath.join(runtimeDir, `${APP_DISPLAY_NAME}.app`);
+  const targetAppBundlePath = NodePath.join(runtimeDir, `${APP_BUNDLE_NAME}.app`);
   const developmentPaths = resolveMacLauncherPaths(targetAppBundlePath);
   const runtimeElectronBinaryPath = developmentPaths.runtimeElectronBinaryPath;
   const launcherBinaryPath = isDevelopment

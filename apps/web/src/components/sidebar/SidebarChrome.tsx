@@ -15,8 +15,7 @@ import {
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
 import { usePullRequestsSupported } from "../../state/environments";
-import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { PRODUCT_NAME } from "@t3tools/shared/productBrand";
 import {
   resolveEnvironmentIdentificationPillLabel,
   resolveSidebarStageBackdropVariant,
@@ -171,7 +170,7 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
   const gt = useGT();
   return (
     <Link
-      aria-label={gt("{appName} home", { appName: "Pi Code" })}
+      aria-label={gt("{appName} home", { appName: PRODUCT_NAME })}
       className={cn(
         "relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:flex",
         onBackdrop ? "text-white" : "text-foreground",
@@ -185,23 +184,13 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
 
 function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
   return (
-    <span className="inline-flex min-w-0 items-center gap-2 text-sm font-medium tracking-tight">
-      <ProviderInstanceIcon
-        driverKind={ProviderDriverKind.make("pi")}
-        displayName="Pi"
-        showBadge={false}
-        className="size-3.5 shrink-0"
-        iconClassName={cn("size-3.5", onBackdrop && "fill-white!")}
-      />
-      <span
-        className={cn(
-          "truncate [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1",
-          onBackdrop ? "text-white/70" : "text-muted-foreground",
-        )}
-      >
-        {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
-        {"Code"}
-      </span>
+    <span
+      className={cn(
+        "truncate text-sm font-medium tracking-tight",
+        onBackdrop ? "text-white" : "text-foreground",
+      )}
+    >
+      {PRODUCT_NAME}
     </span>
   );
 }
