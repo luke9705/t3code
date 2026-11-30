@@ -15,7 +15,8 @@ import {
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
 import { usePullRequestsSupported } from "../../state/environments";
-import { PRODUCT_NAME } from "@t3tools/shared/productBrand";
+import { PRODUCT_MASCOT, PRODUCT_NAME } from "@t3tools/shared/productBrand";
+import { L3Wordmark } from "../L3Wordmark";
 import {
   resolveEnvironmentIdentificationPillLabel,
   resolveSidebarStageBackdropVariant,
@@ -185,12 +186,14 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
 function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
   return (
     <span
+      aria-hidden="true"
       className={cn(
-        "truncate text-sm font-medium tracking-tight",
+        "inline-flex min-w-0 items-baseline gap-1 text-sm font-medium tracking-tight",
         onBackdrop ? "text-white" : "text-foreground",
       )}
     >
-      {PRODUCT_NAME}
+      <L3Wordmark className="h-[1cap] w-auto shrink-0" />
+      <span>{PRODUCT_MASCOT}</span>
     </span>
   );
 }

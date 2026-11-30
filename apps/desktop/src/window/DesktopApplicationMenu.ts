@@ -5,6 +5,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import type { DesktopUpdateChannel } from "@t3tools/contracts";
+import { PRODUCT_WORDMARK } from "@t3tools/shared/productBrand";
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
 
@@ -240,7 +241,7 @@ export const make = Effect.gen(function* () {
 
     if (environment.platform === "darwin") {
       template.push({
-        label: environment.displayName,
+        label: `${PRODUCT_WORDMARK} (${environment.branding.stageLabel})`,
         submenu: [
           { role: "about", label: m(msg("About {appName}"), { appName: environment.displayName }) },
           {

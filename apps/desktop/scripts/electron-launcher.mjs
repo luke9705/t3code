@@ -4,7 +4,7 @@ import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
-import { PRODUCT_NAME } from "../../../packages/shared/src/productBrand.ts";
+import { PRODUCT_NAME, PRODUCT_WORDMARK } from "../../../packages/shared/src/productBrand.ts";
 import { ensureElectronRuntime } from "./ensure-electron-runtime.mjs";
 
 const isDevelopment = Boolean(process.env.VITE_DEV_SERVER_URL);
@@ -15,13 +15,13 @@ const devBundleIdSuffix = NodePath.basename(repoRoot)
   .toLowerCase()
   .replaceAll(/[^a-z0-9]+/g, "");
 const stage = isDevelopment ? "Dev" : "Beta";
-const APP_DISPLAY_NAME = `${PRODUCT_NAME} (${stage})`;
+const APP_DISPLAY_NAME = `${PRODUCT_WORDMARK} (${stage})`;
 const APP_BUNDLE_NAME = `T3 Code (${stage})`;
 const APP_BUNDLE_ID = isDevelopment
   ? `com.t3tools.t3code.dev.${devBundleIdSuffix || "local"}`
   : "com.t3tools.t3code";
 const APP_PROTOCOL_SCHEMES = isDevelopment ? ["t3code-dev"] : ["t3code"];
-const LAUNCHER_VERSION = 20;
+const LAUNCHER_VERSION = 21;
 const productIconPngPath = NodePath.join(repoRoot, "assets", "l3", "macos-1024.png");
 // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone launcher script has no Effect runtime.
 const hostPlatform = NodeOS.platform();

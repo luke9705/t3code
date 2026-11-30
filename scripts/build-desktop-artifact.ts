@@ -29,7 +29,7 @@ import {
   releasePackageFiles,
   updateReleasePackageVersions,
 } from "./update-release-package-versions.ts";
-import { PRODUCT_NAME } from "@t3tools/shared/productBrand";
+import { PRODUCT_NAME, PRODUCT_WORDMARK } from "@t3tools/shared/productBrand";
 import { getDefaultBuildArch } from "./lib/build-target-arch.ts";
 import {
   findInlinedExternalPackages,
@@ -2859,8 +2859,8 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       extendInfo: {
         CFBundleDisplayName:
           resolveDesktopUpdateChannel(version) === "nightly"
-            ? `${PRODUCT_NAME} (Nightly)`
-            : PRODUCT_NAME,
+            ? `${PRODUCT_WORDMARK} (Nightly)`
+            : PRODUCT_WORDMARK,
         // macOS 26 offers Messages/Mail codes in every text field unless opted out.
         NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac: true,
         NSLocalNetworkUsageDescription:
