@@ -50,7 +50,7 @@ export function extensionStatusBannerItem(
           <Fragment key={key}>
             {index > 0 ? " · " : null}
             {key === "background-shortcut" ? (
-              <span className="text-muted-foreground">{text}</span>
+              <span className="text-muted-foreground/70">{text}</span>
             ) : (
               text
             )}
