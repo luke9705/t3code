@@ -10,10 +10,10 @@ export const T3_PI_RUNTIME_MODE_ENV = "T3_PI_RUNTIME_MODE";
 export const T3_PI_MCP_EXTENSION_PATH_ENV = "T3_PI_MCP_EXTENSION_PATH";
 export const PI_T3_SERVICE_TIER_COMMAND = "t3-service-tier";
 
-// Disabled in Pi Code so Pi owns its prompt, tools, and approval policy.
+// Pi Code uses the bridge only for its embedded browser; Pi owns its prompt and approvals.
 export const PI_CODE_T3_BRIDGE = {
   systemPromptGuidance: false,
-  mcpTools: false,
+  mcpTools: true,
   toolApprovals: false,
 };
 
@@ -637,7 +637,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     const attempt = (async () => {
       const signal = AbortSignal.timeout(10_000);
       await client.connect(signal);
-      catalog = await client.listTools(signal);
+      catalog = (await client.listTools(signal)).filter((tool) => tool.name.startsWith("preview_"));
       registerTools();
     })();
     started = attempt;
