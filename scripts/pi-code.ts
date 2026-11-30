@@ -262,17 +262,14 @@ const desktop = async (): Promise<void> => {
     T3CODE_HOME: profileDir,
   };
   const bundle = NodePath.resolve(desktopDir, ".electron-runtime", "T3 Code (Beta).app");
-  if (!NodeFS.existsSync(bundle)) {
-    // The launcher builds the runtime bundle; a non-dev environment selects the production flavor.
-    NodeChildProcess.execFileSync(
-      node,
-      [
-        "-e",
-        `import(${JSON.stringify(NodePath.join(desktopDir, "scripts", "electron-launcher.mjs"))}).then((m) => m.resolveElectronLaunchCommand([desktopMain]))`,
-      ],
-      { cwd: desktopDir, env, stdio: "inherit" },
-    );
-  }
+  NodeChildProcess.execFileSync(
+    node,
+    [
+      "-e",
+      `import(${JSON.stringify(NodePath.join(desktopDir, "scripts", "electron-launcher.mjs"))}).then((m) => m.resolveElectronLaunchCommand())`,
+    ],
+    { cwd: desktopDir, env, stdio: "inherit" },
+  );
   // open(1) detaches the app from this shell, so it outlives the command that started it.
   NodeChildProcess.execFileSync(
     "open",
