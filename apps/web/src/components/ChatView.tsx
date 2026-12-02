@@ -2735,7 +2735,9 @@ export default function ChatView(props: ChatViewProps) {
       : null,
     messages,
   );
-  const extensionStatuses = deriveProviderExtensionStatuses(serverProjection);
+  const extensionStatuses = deriveProviderExtensionStatuses(serverProjection).filter(
+    ({ key }) => key !== "context-compaction:boundary-status",
+  );
   const canBackgroundPiWork =
     canOperateThread &&
     isServerThread &&
