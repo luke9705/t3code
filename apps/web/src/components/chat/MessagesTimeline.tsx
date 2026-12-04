@@ -13,7 +13,7 @@ import { WorkLogBlock } from "./WorkLog";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import { Spinner } from "../ui/spinner";
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts";
-import { deriveTimelineMinimapItems } from "./timelineMinimapItems";
+import { timelineMinimapItemAt } from "./timelineMinimapItems";
 import {
   type AssistantCitation,
   type EnvironmentId,
@@ -273,6 +273,7 @@ interface MessagesTimelineProps {
   runningRunId?: RunId | null;
   turnDiffSummaries: ReadonlyArray<TurnDiffSummary>;
   piRunIds?: ReadonlySet<RunId>;
+  showBackgroundPiShortcut?: boolean;
   recordedPiEdits?: ReadonlyMap<RunId, ReadonlyArray<RecordedPiEdit>>;
   routeThreadKey: string;
   displayThreadKey?: string;
@@ -405,6 +406,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   runningRunId = null,
   turnDiffSummaries,
   piRunIds,
+  showBackgroundPiShortcut = false,
   recordedPiEdits,
   routeThreadKey,
   displayThreadKey,
@@ -508,9 +510,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
   }
   const citationThreadRef = parseScopedThreadKey(routeThreadKey);
   const openPullRequest = useOpenPrLink(citationThreadRef ?? undefined);
-  const [minimapStripMap] = useState(() => new Map<string, HTMLSpanElement>());
+  const [minimapStripMap] = useState(() => new Map<number, HTMLSpanElement>());
   const normalizedFindQuery = findQuery.trim();
   const findActive = findExpanded;
+  const viewportRef = useRef<TimelineViewport | null>(null);
+  const navigateTimeline = () => viewportRef.current?.navigate({ releasesFollow: true });
 
   const disclosureRevealRef = useRef<{
     key: string;
@@ -566,13 +570,19 @@ const ConversationTimeline = memo(function ConversationTimeline({
 
   const preserveDisclosurePosition = (
     anchorKey: string,
+    kind: "fold" | "work",
     reveal?: { readonly entryId?: string | undefined; readonly contentKey?: string | undefined },
   ) => {
     const list = listRef.current;
     disclosureRevealRef.current = null;
-    // An anchor ends end-follow until the reader scrolls, so a streaming turn keeps the live end.
-    if (!list || (isWorking && list.getState().isFollowingEnd)) return;
-    if (reveal) {
+    if (!list) return;
+    const pinWorkHeader = kind === "work" && (isWorking || liveFollowEnabled);
+    if (pinWorkHeader) {
+      // At the live end, keep the header steady instead of scrolling to reveal the output.
+      if (isWorking && liveFollowEnabled) navigateTimeline();
+    } else if (isWorking && list.getState().isFollowingEnd) {
+      return;
+    } else if (reveal) {
       disclosureRevealRef.current = {
         key: anchorKey,
         identity: listIdentityKey,
@@ -587,7 +597,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
 
   // Turn and attempt folds reveal later rows rather than growing their own row.
   const onToggleTurnFold = (runId: RunId) => {
-    preserveDisclosurePosition(`turn-fold:${runId}`);
+    preserveDisclosurePosition(`turn-fold:${runId}`, "fold");
     setExpandedRunIds((existing) => {
       const next = new Set(existing);
       if (next.has(runId)) {
@@ -601,6 +611,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const onToggleWorkGroup = (groupId: string, anchorKey: string) => {
     preserveDisclosurePosition(
       anchorKey,
+      "work",
       expandedWorkGroupIds.has(groupId) ? undefined : { contentKey: `${groupId}:details` },
     );
     setExpandedWorkGroupIds((existing) => {
@@ -614,7 +625,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     });
   };
   const onToggleAttemptFold = (attemptId: RunAttemptId) => {
-    preserveDisclosurePosition(`attempt-fold:${attemptId}`);
+    preserveDisclosurePosition(`attempt-fold:${attemptId}`, "fold");
     setExpandedAttemptIds((existing) => {
       const next = new Set(existing);
       if (next.has(attemptId)) {
@@ -766,7 +777,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const pendingApprovalRequestIds = new Set(
     pendingApprovals.filter(isVisiblePendingApproval).map((approval) => approval.requestId),
   );
-  const rows = useIncrementalTimelineRows(
+  const { rows, minimap } = useIncrementalTimelineRows(
     `${listIdentityKey}\0${workspaceRoot ?? ""}`,
     timelineCacheKey,
     rememberTimelineRows,
@@ -806,8 +817,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   // Run status/timestamps change per stream event; keep them out of shared row context.
   const runs = useStableHandoffRuns(runsProp);
-  const minimapItems = deriveTimelineMinimapItems(rows);
-  const minimapRowIndices = minimapItems.map((item) => item.rowIndex);
+  const minimapRowIndices = minimap.userRows;
+  const minimapItemAt = (index: number) => timelineMinimapItemAt(rows, minimap, index);
   const restoreRowIndex =
     restoringThreadPosition && rememberedPosition?.atEnd === false
       ? rows.findIndex((row) => row.id === rememberedPosition.rowId)
@@ -827,8 +838,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const nextOpening = nextListOpening(listOpening, !showsEmptyState, listIdentityKey);
   if (nextOpening !== listOpening) setListOpening(nextOpening);
   const listOpenedOn = nextOpening.mounted ? nextOpening.identity : null;
-  const viewportRef = useRef<TimelineViewport | null>(null);
-  const navigateTimeline = () => viewportRef.current?.navigate({ releasesFollow: true });
   const restoreReady = restoringThreadPosition && rows.length > 0;
   // Z: syncs LegendList's scroll position with which thread it shows. The list
   // is not keyed per thread and reports no "new data" event, and the restore
@@ -952,7 +961,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const refreshMinimap = useStableCallback(() => {
     const state = listRef.current?.getState?.();
     if (restoringThreadPosition || state?.data !== rows) return;
-    if (!state || minimapItems.length === 0) {
+    if (!state || minimapRowIndices.length === 0) {
       return;
     }
 
@@ -970,18 +979,17 @@ const ConversationTimeline = memo(function ConversationTimeline({
           firstBufferedRow.getBoundingClientRect().top
         : state.scroll;
     const visibleRange = resolveTimelineMinimapVisibleRange({ ...state, scroll });
-    for (const [index, item] of minimapItems.entries()) {
-      const strip = minimapStripMap.get(item.id);
+    for (const [index, strip] of minimapStripMap) {
       const inView = isTimelineMinimapTurnVisible(
-        item.rowIndex,
-        minimapItems[index + 1]?.rowIndex,
+        minimapRowIndices[index]!,
+        minimapRowIndices[Number(strip.dataset.nextIndex)],
         visibleRange.start,
         visibleRange.end,
       );
       const next = inView ? "true" : "false";
       // Avoid dirtying style state on every scroll tick for unchanged strips.
-      if (strip && strip.dataset.inView !== next) {
-        strip.dataset.inView = next;
+      if (strip.dataset.inView !== next) {
+        strip.setAttribute("data-in-view", next);
       }
     }
     // Ignore rows ending within the offset minimap navigation leaves above its target, or
@@ -1173,7 +1181,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onToggleAttemptFold,
     onToggleWorkGroup,
     onToggleWorkEntry: (anchorKey, collapsed, entryId) =>
-      preserveDisclosurePosition(anchorKey, collapsed ? undefined : { entryId }),
+      preserveDisclosurePosition(anchorKey, "work", collapsed ? undefined : { entryId }),
     onWorkEntryContentReady: (anchorKey, entryId) => {
       const pending = disclosureRevealRef.current;
       if (
@@ -1210,6 +1218,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       : null;
   const activityState: TimelineRowActivityState = {
     isWorking,
+    showBackgroundPiShortcut: showBackgroundPiShortcut && !cachedPaintOnly,
     isCompacting: compactionAwaitingRow,
     isRevertingCheckpoint,
     backgroundWorktreeSetup,
@@ -1559,7 +1568,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
               ListFooterComponent={timelineListFooter}
             />
             <TimelineMinimap
-              items={minimapItems}
+              itemCount={minimapRowIndices.length}
+              itemAt={minimapItemAt}
               hasPersistentGutter={minimapHasPersistentGutter}
               hitStripWidth={minimapHitStripWidth}
               currentIndex={minimapCurrentIndex}

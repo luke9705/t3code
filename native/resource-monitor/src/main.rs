@@ -436,12 +436,12 @@ impl Collector {
     }
 
     fn sample(&mut self, config: &CollectorConfig, request_id: Option<String>) -> SnapshotEvent {
+        let collection_started = Instant::now();
         if let Some(delay) =
             remaining_cpu_measurement_delay(self.cpu_baseline_refreshed_at.take(), Instant::now())
         {
             thread::sleep(delay);
         }
-        let collection_started = Instant::now();
         self.system.refresh_processes_specifics(
             ProcessesToUpdate::All,
             true,
@@ -726,6 +726,8 @@ fn clamp_sample_interval(sample_interval_ms: u64) -> Option<Duration> {
 fn spawn_input_reader() -> Receiver<Input> {
     let (sender, receiver) = mpsc::sync_channel(INPUT_QUEUE_CAPACITY);
     thread::spawn(move || {
+        // This collector has no shared CPU baseline or history with the sampler.
+        let table_reader = Collector::new();
         let stdin = io::stdin();
         for line in stdin.lock().lines() {
             let line = match line {
@@ -741,8 +743,28 @@ fn spawn_input_reader() -> Receiver<Input> {
                 continue;
             }
             match serde_json::from_str::<Command>(&line) {
+                Ok(Command::ProcessTable {
+                    version: PROTOCOL_VERSION,
+                    request_id,
+                }) => {
+                    let event = ProcessTableEvent {
+                        version: PROTOCOL_VERSION,
+                        event_type: "processTable",
+                        request_id: &request_id,
+                        processes: table_reader.process_table(),
+                    };
+                    if write_event(&event).is_err() {
+                        return;
+                    }
+                }
                 Ok(command) => {
-                    if sender.send(Input::Command(command)).is_err() {
+                    let shutdown = matches!(
+                        command,
+                        Command::Shutdown {
+                            version: PROTOCOL_VERSION
+                        }
+                    );
+                    if sender.send(Input::Command(command)).is_err() || shutdown {
                         return;
                     }
                 }
@@ -768,86 +790,70 @@ fn sample_now_deadline(
     current.or_else(|| interval.map(|duration| now + duration))
 }
 
-fn write_event<T: Serialize>(writer: &mut impl Write, event: &T) -> io::Result<()> {
-    serde_json::to_writer(&mut *writer, event)?;
+fn write_event<T: Serialize>(event: &T) -> io::Result<()> {
+    // Both producers share stdout. Hold its lock for exactly one complete NDJSON record.
+    let mut writer = BufWriter::new(io::stdout().lock());
+    serde_json::to_writer(&mut writer, event)?;
     writer.write_all(b"\n")?;
     writer.flush()
 }
 
 fn write_error(
-    writer: &mut impl Write,
     code: &'static str,
     message: impl Into<String>,
     recoverable: bool,
 ) -> io::Result<()> {
-    write_event(
-        writer,
-        &ErrorEvent {
-            version: PROTOCOL_VERSION,
-            event_type: "error",
-            code,
-            message: message.into(),
-            recoverable,
-        },
-    )
+    write_event(&ErrorEvent {
+        version: PROTOCOL_VERSION,
+        event_type: "error",
+        code,
+        message: message.into(),
+        recoverable,
+    })
 }
 
-fn write_history(
-    writer: &mut impl Write,
-    request_id: &str,
-    snapshots: &[SnapshotEvent],
-) -> io::Result<()> {
+fn write_history(request_id: &str, snapshots: &[SnapshotEvent]) -> io::Result<()> {
     if snapshots.is_empty() {
-        return write_event(
-            writer,
-            &HistoryChunkEvent {
-                version: PROTOCOL_VERSION,
-                event_type: "historyChunk",
-                request_id,
-                done: true,
-                snapshots,
-            },
-        );
+        return write_event(&HistoryChunkEvent {
+            version: PROTOCOL_VERSION,
+            event_type: "historyChunk",
+            request_id,
+            done: true,
+            snapshots,
+        });
     }
 
     let chunk_count = snapshots.len().div_ceil(HISTORY_CHUNK_SNAPSHOTS);
     for (index, chunk) in snapshots.chunks(HISTORY_CHUNK_SNAPSHOTS).enumerate() {
-        write_event(
-            writer,
-            &HistoryChunkEvent {
-                version: PROTOCOL_VERSION,
-                event_type: "historyChunk",
-                request_id,
-                done: index + 1 == chunk_count,
-                snapshots: chunk,
-            },
-        )?;
+        write_event(&HistoryChunkEvent {
+            version: PROTOCOL_VERSION,
+            event_type: "historyChunk",
+            request_id,
+            done: index + 1 == chunk_count,
+            snapshots: chunk,
+        })?;
     }
     Ok(())
 }
 
 fn main() -> io::Result<()> {
-    let mut writer = BufWriter::new(io::stdout().lock());
-    write_event(
-        &mut writer,
-        &HelloEvent {
-            version: PROTOCOL_VERSION,
-            event_type: "hello",
-            sidecar_version: env!("CARGO_PKG_VERSION"),
-            sidecar_pid: std::process::id(),
-            platform: std::env::consts::OS,
-            arch: std::env::consts::ARCH,
-            capabilities: Capabilities {
-                cumulative_cpu_time: true,
-                current_cpu_percent: true,
-                resident_memory: true,
-                virtual_memory: true,
-                io_bytes: true,
-                process_start_time: true,
-                process_tree: true,
-            },
+    write_event(&HelloEvent {
+        version: PROTOCOL_VERSION,
+        event_type: "hello",
+        sidecar_version: env!("CARGO_PKG_VERSION"),
+        sidecar_pid: std::process::id(),
+        platform: std::env::consts::OS,
+        arch: std::env::consts::ARCH,
+        capabilities: Capabilities {
+            cumulative_cpu_time: true,
+            current_cpu_percent: true,
+            resident_memory: true,
+            virtual_memory: true,
+            io_bytes: true,
+            process_start_time: true,
+            process_tree: true,
         },
-    )?;
+    })?;
 
     let receiver = spawn_input_reader();
     let mut collector = Collector::new();
@@ -863,7 +869,7 @@ fn main() -> io::Result<()> {
                     let event = collector.sample(current, None);
                     history.record(&event);
                     if streaming_enabled {
-                        write_event(&mut writer, &event)?;
+                        write_event(&event)?;
                     }
                     next_sample_at = Some(Instant::now() + interval);
                 } else {
@@ -881,12 +887,11 @@ fn main() -> io::Result<()> {
 
         match receiver.recv_timeout(timeout) {
             Ok(Input::Invalid(message)) => {
-                write_error(&mut writer, "invalid-command", message, true)?;
+                write_error("invalid-command", message, true)?;
             }
             Ok(Input::Command(command)) => {
                 if command.version() != PROTOCOL_VERSION {
                     write_error(
-                        &mut writer,
                         "protocol-mismatch",
                         format!(
                             "unsupported protocol version {}; expected {PROTOCOL_VERSION}",
@@ -924,7 +929,6 @@ fn main() -> io::Result<()> {
                                 .collect();
                         } else {
                             write_error(
-                                &mut writer,
                                 "not-configured",
                                 "configure must be sent before external processes",
                                 true,
@@ -941,7 +945,6 @@ fn main() -> io::Result<()> {
                                 .map(|interval| Instant::now() + interval);
                         } else {
                             write_error(
-                                &mut writer,
                                 "not-configured",
                                 "configure must be sent before changing the sample interval",
                                 true,
@@ -955,7 +958,7 @@ fn main() -> io::Result<()> {
                         if let Some(current) = config.as_ref() {
                             let event = collector.sample(current, Some(request_id));
                             history.record(&event);
-                            write_event(&mut writer, &event)?;
+                            write_event(&event)?;
                             next_sample_at = sample_now_deadline(
                                 next_sample_at,
                                 current.sample_interval,
@@ -963,22 +966,13 @@ fn main() -> io::Result<()> {
                             );
                         } else {
                             write_error(
-                                &mut writer,
                                 "not-configured",
                                 "configure must be sent before sampling",
                                 true,
                             )?;
                         }
                     }
-                    Command::ProcessTable { request_id, .. } => {
-                        let event = ProcessTableEvent {
-                            version: PROTOCOL_VERSION,
-                            event_type: "processTable",
-                            request_id: &request_id,
-                            processes: collector.process_table(),
-                        };
-                        write_event(&mut writer, &event)?;
-                    }
+                    Command::ProcessTable { .. } => unreachable!("handled by input reader"),
                     Command::ReadHistory {
                         request_id,
                         window_ms,
@@ -986,10 +980,9 @@ fn main() -> io::Result<()> {
                     } => {
                         if config.is_some() {
                             let snapshots = history.read(window_ms, unix_time_ms());
-                            write_history(&mut writer, &request_id, &snapshots)?;
+                            write_history(&request_id, &snapshots)?;
                         } else {
                             write_error(
-                                &mut writer,
                                 "not-configured",
                                 "configure must be sent before reading history",
                                 true,

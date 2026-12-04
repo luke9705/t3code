@@ -7,10 +7,14 @@ import { createJSONStorage, persist } from "zustand/middleware";
 
 import { resolveStorage } from "./lib/storage";
 
-export interface ToolCallDiffTarget {
+export interface ToolCallDiffItem {
   readonly threadId: ThreadId;
   readonly itemId: TurnItemId;
   readonly revision: string;
+}
+
+export interface ToolCallDiffTarget extends ToolCallDiffItem {
+  readonly relatedEdits?: ReadonlyArray<ToolCallDiffItem>;
 }
 
 export type DiffPanelSelection =
@@ -247,9 +251,9 @@ export function selectThreadBranchBaseRef(
 }
 
 export function resolveToolCallDiffTarget(
-  target: ToolCallDiffTarget,
+  target: ToolCallDiffItem,
   items: ReadonlyArray<ThreadStructureVisibleTurnItem>,
-): ToolCallDiffTarget {
+): ToolCallDiffItem {
   const row = items.find(
     (row) => row.sourceThreadId === target.threadId && row.sourceItemId === target.itemId,
   );

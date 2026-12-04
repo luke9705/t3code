@@ -1187,6 +1187,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("links default browser in-app browser external open")],
   },
   {
+    id: "browser-download-location",
+    title: msg("Download location"),
+    to: "/settings/browser",
+    searchTerms: [msg("browser preview downloads folder desktop save")],
+  },
+  {
     id: "browser-search-engine",
     title: msg("Search engine"),
     to: "/settings/browser",

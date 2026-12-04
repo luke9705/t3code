@@ -98,7 +98,8 @@ const settleQueuedCommand = <A, E>(deferred: Deferred.Deferred<A, E>, exit: Exit
 export const makeCommandGate = Effect.gen(function* () {
   const commandReady = yield* Deferred.make<void, ServerRuntimeStartupError>();
   const commandQueue = yield* Queue.unbounded<QueuedCommand>();
-  const commandReadinessState = yield* Ref.make<CommandReadinessState>("pending");
+  let readiness: CommandReadinessState = "pending";
+  let outstanding = 0;
 
   const commandWorker = Effect.forever(
     Queue.take(commandQueue).pipe(Effect.flatMap((command) => command.run)),
@@ -108,20 +109,20 @@ export const makeCommandGate = Effect.gen(function* () {
   const enqueueCommand = Effect.fn("serverRuntimeStartup.enqueueCommand")(function* <A, E>(
     effect: Effect.Effect<A, E>,
   ): Effect.fn.Return<A, E | ServerRuntimeStartupError> {
-    const readinessState = yield* Ref.get(commandReadinessState);
-    if (readinessState === "ready") {
-      return yield* effect;
-    }
-    if (readinessState !== "pending") {
-      return yield* readinessState;
-    }
+    if (readiness !== "pending" && readiness !== "ready") return yield* readiness;
+    if (readiness === "ready" && outstanding === 0) return yield* effect;
 
-    const result = yield* Deferred.make<A, E | ServerRuntimeStartupError>();
-    yield* Queue.offer(commandQueue, {
+    // Register without yielding. The direct path opens only after the last queued command exits.
+    const result = Deferred.makeUnsafe<A, E | ServerRuntimeStartupError>();
+    outstanding++;
+    Queue.offerUnsafe(commandQueue, {
       run: Deferred.await(commandReady).pipe(
         Effect.flatMap(() => effect),
         Effect.exit,
-        Effect.flatMap((exit) => settleQueuedCommand(result, exit)),
+        Effect.flatMap((exit) => {
+          outstanding--;
+          return settleQueuedCommand(result, exit);
+        }),
       ),
     });
     return yield* Deferred.await(result);
@@ -130,11 +131,11 @@ export const makeCommandGate = Effect.gen(function* () {
   return {
     awaitCommandReady: Deferred.await(commandReady),
     signalCommandReady: Effect.gen(function* () {
-      yield* Ref.set(commandReadinessState, "ready");
+      readiness = "ready";
       yield* Deferred.succeed(commandReady, undefined).pipe(Effect.orDie);
     }),
     failCommandReady: Effect.fn("serverRuntimeStartup.failCommandReady")(function* (error) {
-      yield* Ref.set(commandReadinessState, error);
+      readiness = error;
       yield* Deferred.fail(commandReady, error).pipe(Effect.orDie);
     }),
     enqueueCommand,

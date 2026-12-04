@@ -44,7 +44,7 @@ import { orchestrationEnvironment } from "./orchestration";
 import { olderSettledThreads, threadFamilies } from "./threads";
 import { isPaginatedBranchesNextPagePending } from "./paginatedBranches";
 import { projectContentSearch, projectEnvironment } from "./projects";
-import { useEnvironmentQuery } from "./query";
+import { formatEnvironmentQueryError, useEnvironmentQuery } from "./query";
 import { vcsEnvironment } from "./vcs";
 
 const PROJECT_PATH_SEARCH_DEBOUNCE_MS = 120;
@@ -499,6 +499,40 @@ export function useCheckpointDiff(
     turnTarget === null ? null : orchestrationEnvironment.turnDiff(turnTarget),
   );
   return fullThreadTarget === null ? turn : fullThread;
+}
+
+type TurnItemDetailInput = {
+  readonly threadId: ThreadId;
+  readonly itemId: TurnItemId;
+  readonly revision: string;
+};
+
+const EMPTY_TURN_ITEM_DETAILS = Atom.make<
+  ReadonlyArray<AsyncResult.AsyncResult<OrchestrationV2GetTurnItemResult, unknown>>
+>([]);
+
+const turnItemDetailsAtom = Atom.family((key: string) => {
+  const [environmentId, inputs] = JSON.parse(key) as [EnvironmentId, TurnItemDetailInput[]];
+  const atoms = inputs.map((input) => orchestrationEnvironment.turnItem({ environmentId, input }));
+  return Atom.make((get) => atoms.map((atom) => get(atom)));
+});
+
+export function useTurnItemDetails(
+  environmentId: EnvironmentId | null | undefined,
+  inputs: ReadonlyArray<TurnItemDetailInput>,
+  resolve: MessageResolver,
+) {
+  const results = useAtomValue(
+    environmentId == null || inputs.length === 0
+      ? EMPTY_TURN_ITEM_DETAILS
+      : turnItemDetailsAtom(JSON.stringify([environmentId, inputs])),
+  );
+  const error = results.find((result) => result._tag === "Failure");
+  return {
+    data: results.map((result) => AsyncResult.getOrElse(result, () => null)),
+    isPending: results.some((result) => result.waiting),
+    error: error ? formatEnvironmentQueryError(error.cause, resolve) : null,
+  };
 }
 
 /** Reads one item's detail from somewhere other than the environment, as the guest page does. */

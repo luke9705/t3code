@@ -76,6 +76,11 @@ installs Pi's example `subagent` extension, T3 Code also shows its task progress
 UI. Pi runs those children without a session, so they cannot be opened or resumed as T3 Code
 threads.
 
+In L3 with the local Lean Subagents extension, new `delegate` calls show
+read-only child threads in **Agents**. Open one to see its task, progress, and
+result. The **Open subagents and side chats in** setting chooses the side panel
+or main view on desktop and web. Send follow-up instructions to the parent.
+
 ## Troubleshooting
 
 - If Pi is unavailable, confirm that the configured binary runs on the server machine, then refresh

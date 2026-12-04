@@ -12,14 +12,17 @@ import { useAssetUrls } from "~/assets/assetUrls";
 import { observeResize } from "~/lib/observeResize";
 import { tickTextContent } from "~/lib/tickTextContent";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
-import { T, useGT, useMessages } from "gt-react";
-import { memo, use, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { T, Var, useGT, useMessages } from "gt-react";
+import { memo, use, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { toServerClock } from "@t3tools/client-runtime/clock";
+import * as DateTime from "effect/DateTime";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { workEntryDisplayIndicatesToolFailure } from "../../session-logic";
 import ChatMarkdown from "../ChatMarkdown";
 import { assetMediaActionsSource } from "./ChatMarkdownMedia";
 import { Minimize2Icon, XIcon } from "lucide-react";
 import { Button } from "../ui/button";
+import { Kbd } from "../ui/kbd";
 import { getVirtualizedScrollFadeClassName } from "../ui/scroll-area";
 import {
   liveWorkEntryLabel,
@@ -611,12 +614,36 @@ function LiveActivityContent({
   );
 }
 
+function BackgroundPiShortcutHint({ startedAtMs }: { startedAtMs: number }) {
+  const { activeThreadEnvironmentId } = use(TimelineRowCtx);
+  const [visible, setVisible] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reveals the shortcut ten seconds after the command started
+  useEffect(() => {
+    const remaining = startedAtMs + 10_000 - toServerClock(activeThreadEnvironmentId, Date.now());
+    const timer = window.setTimeout(() => setVisible(true), Math.max(0, remaining));
+    return () => window.clearTimeout(timer);
+  }, [activeThreadEnvironmentId, startedAtMs]);
+  if (!visible) return null;
+  return (
+    <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">
+      <T>
+        (
+        <Kbd>
+          <Var>{"Ctrl+B"}</Var>
+        </Kbd>{" "}
+        to background)
+      </T>
+    </span>
+  );
+}
+
 export function LiveWorkEntryTimelineRow({
   row,
 }: {
   row: Extract<TimelineRow, { kind: "work-live" }>;
 }) {
   const ctx = use(TimelineRowCtx);
+  const { showBackgroundPiShortcut } = use(TimelineRowActivityCtx);
   const gt = useGT();
   const m = useMessages();
   const threadTarget = useThreadReadTarget(row.entry, ctx.activeThreadEnvironmentId);
@@ -634,6 +661,12 @@ export function LiveWorkEntryTimelineRow({
       ? liveThoughtLine((row.thought.detail ?? "").slice(0, THOUGHT_PREVIEW_SOURCE_MAX_LENGTH))
       : "";
   const thoughtIsStatus = thoughtLine !== "" && row.entry === row.thought;
+  const showBackgroundHint =
+    showBackgroundPiShortcut &&
+    row.active &&
+    item?.type === "command_execution" &&
+    item.status === "running" &&
+    item.startedAt !== null;
 
   return (
     <button
@@ -678,41 +711,49 @@ export function LiveWorkEntryTimelineRow({
           wrapLabel
         />
       ) : null}
-      <LiveActivityRow
-        label={
-          thoughtIsStatus ? (
-            row.active ? (
-              gt("Thinking")
+      <div className="flex min-w-0 max-w-full items-center gap-2">
+        <LiveActivityRow
+          label={
+            thoughtIsStatus ? (
+              row.active ? (
+                gt("Thinking")
+              ) : (
+                gt("Thought")
+              )
+            ) : row.entry.itemType === "reasoning" ? (
+              <ChatMarkdown
+                inline
+                text={(row.entry.detail ?? label).slice(0, THOUGHT_PREVIEW_SOURCE_MAX_LENGTH)}
+                cwd={ctx.markdownCwd}
+                parseRawHtml={false}
+                extensions={
+                  row.active
+                    ? thoughtPreviewMarkdown(gt("Thinking"))
+                    : thoughtPreviewMarkdown(gt("Thought"))
+                }
+              />
+            ) : threadLabel ? (
+              <ThreadReadLabel
+                label={threadLabel}
+                environmentId={ctx.activeThreadEnvironmentId}
+                linked={false}
+              />
             ) : (
-              gt("Thought")
+              label
             )
-          ) : row.entry.itemType === "reasoning" ? (
-            <ChatMarkdown
-              inline
-              text={(row.entry.detail ?? label).slice(0, THOUGHT_PREVIEW_SOURCE_MAX_LENGTH)}
-              cwd={ctx.markdownCwd}
-              parseRawHtml={false}
-              extensions={
-                row.active
-                  ? thoughtPreviewMarkdown(gt("Thinking"))
-                  : thoughtPreviewMarkdown(gt("Thought"))
-              }
-            />
-          ) : threadLabel ? (
-            <ThreadReadLabel
-              label={threadLabel}
-              environmentId={ctx.activeThreadEnvironmentId}
-              linked={false}
-            />
-          ) : (
-            label
-          )
-        }
-        iconName={workEntryIconName(row.entry)}
-        toolIcon={row.entry.toolIcon ?? row.entry.toolSource?.icon}
-        failed={failed}
-        active={row.active}
-      />
+          }
+          iconName={workEntryIconName(row.entry)}
+          toolIcon={row.entry.toolIcon ?? row.entry.toolSource?.icon}
+          failed={failed}
+          active={row.active}
+        />
+        {showBackgroundHint ? (
+          <BackgroundPiShortcutHint
+            key={item.id}
+            startedAtMs={DateTime.toEpochMillis(item.startedAt)}
+          />
+        ) : null}
+      </div>
     </button>
   );
 }

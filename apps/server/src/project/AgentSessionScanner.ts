@@ -1233,12 +1233,15 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  const piCwdCache = new Map<string, { identity: TranscriptIdentity; cwd: string }>();
   const readCwd = Effect.fn("AgentSessionScanner.readCwd")(function* (
     source: AgentSessionSource,
     transcript: TranscriptCandidate,
     budget: MetadataReadBudget,
   ) {
     if (transcript.identity.size === 0) return null;
+    const cached = source === "pi" ? piCwdCache.get(transcript.filePath) : undefined;
+    if (cached && sameTranscriptIdentity(cached.identity, transcript.identity)) return cached.cwd;
     if (
       budget.bytesRemaining === 0 ||
       budget.operationsRemaining < 2 ||
@@ -1354,7 +1357,26 @@ export const make = Effect.gen(function* () {
               return null;
             }
             return yield* parse(readLastRecord);
-          }),
+          }).pipe(
+            Effect.tap((cwd) => {
+              if (source !== "pi" || typeof cwd !== "string") return Effect.void;
+              // Cache only successful reads of the same file discovered by this scan.
+              return Effect.gen(function* () {
+                const stats = yield* file.stat.pipe(Effect.option);
+                const { filePath, identity } = transcript;
+                if (
+                  Option.isNone(stats) ||
+                  !sameTranscriptIdentity(identity, transcriptIdentity(filePath, stats.value))
+                )
+                  return;
+                if (piCwdCache.size >= MAX_TRANSCRIPTS_PER_SOURCE && !piCwdCache.has(filePath)) {
+                  const oldest = piCwdCache.keys().next().value;
+                  if (oldest !== undefined) piCwdCache.delete(oldest);
+                }
+                piCwdCache.set(filePath, { identity, cwd });
+              });
+            }),
+          ),
         ),
       ),
     ).pipe(Effect.orElseSucceed(() => null));
@@ -2424,6 +2446,9 @@ export const make = Effect.gen(function* () {
     string,
     { identity: TranscriptIdentity; mode: "build" | "plan" | null }
   >();
+  // A failed read leaves no piModeCache entry, so memoize its identity or every status poll
+  // repeats the full parse of an unchanged transcript that exceeds the history budget.
+  const piFailedReads = new Map<string, TranscriptIdentity>();
   const decodeLiveJobs = Schema.decodeUnknownOption(
     Schema.fromJsonString(
       Schema.Struct({
@@ -2445,13 +2470,30 @@ export const make = Effect.gen(function* () {
     if (Option.isNone(stats) || stats.value.type !== "File") return idle;
     const identity = transcriptIdentity(canonical, stats.value);
     let cached = piModeCache.get(canonical);
-    if (!cached || !sameTranscriptIdentity(cached.identity, identity)) {
+    const failed = piFailedReads.get(canonical);
+    if (
+      !(failed && sameTranscriptIdentity(failed, identity)) &&
+      (!cached || !sameTranscriptIdentity(cached.identity, identity))
+    ) {
       yield* importReadLock.withPermits(1)(
         Effect.gen(function* () {
           cached = piModeCache.get(canonical);
-          if (cached && sameTranscriptIdentity(cached.identity, identity)) return;
+          const failedRead = piFailedReads.get(canonical);
+          if (
+            (cached && sameTranscriptIdentity(cached.identity, identity)) ||
+            (failedRead && sameTranscriptIdentity(failedRead, identity))
+          )
+            return;
           const snapshot = yield* readTranscript(canonical, identity, "pi");
-          if (snapshot === null) return;
+          if (snapshot === null) {
+            if (piFailedReads.size >= 128) {
+              const oldest = piFailedReads.keys().next().value;
+              if (oldest !== undefined) piFailedReads.delete(oldest);
+            }
+            piFailedReads.set(canonical, identity);
+            return;
+          }
+          piFailedReads.delete(canonical);
           const mode =
             activePiBranch(snapshot.records)
               .slice()

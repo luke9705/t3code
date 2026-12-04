@@ -238,6 +238,7 @@ import {
 } from "../../lib/markdownLinks";
 import {
   createThreadFeedCache,
+  compactionLabelInputs,
   threadFeedCompactionLabels,
   failedFeedRunIds,
   deriveThreadFeedPresentation,
@@ -3789,9 +3790,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   );
   const reviewCommentColors = useReviewCommentColors();
   const unsettledTurnId = threadFeedRunIsUnsettled(props.latestRun) ? props.latestRun.runId : null;
+  const labelInputs = compactionLabelInputs(props.feed);
   const compactionLabelsByEntryId = useMemo(
-    () => threadFeedCompactionLabels(props.feed, m),
-    [props.feed, m],
+    () => threadFeedCompactionLabels(labelInputs, m),
+    [labelInputs, m],
   );
   // LegendList does not invalidate visible rows when only the renderItem closure changes.
   // Include turn completion so unchanged message rows reveal their footer and spacing

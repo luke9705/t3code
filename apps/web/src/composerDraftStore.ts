@@ -1047,7 +1047,8 @@ function shouldRemoveDraft(draft: ComposerThreadDraftState): boolean {
     Object.keys(draft.modelSelectionByProvider).length === 0 &&
     draft.activeProvider === null &&
     draft.runtimeMode === null &&
-    draft.interactionMode === null
+    draft.interactionMode === null &&
+    draft.piMode === null
   );
 }
 
@@ -2438,7 +2439,8 @@ export function partializeComposerDraftStoreState(
       draft.replyTo === null &&
       !hasModelData &&
       draft.runtimeMode === null &&
-      draft.interactionMode === null
+      draft.interactionMode === null &&
+      draft.piMode === null
     ) {
       continue;
     }
@@ -3597,8 +3599,13 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             if (base.piMode === nextPiMode) {
               return state;
             }
+            const nextDraft = { ...base, piMode: nextPiMode };
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
-            nextDraftsByThreadKey[threadKey] = { ...base, piMode: nextPiMode };
+            if (shouldRemoveDraft(nextDraft)) {
+              delete nextDraftsByThreadKey[threadKey];
+            } else {
+              nextDraftsByThreadKey[threadKey] = nextDraft;
+            }
             return { draftsByThreadKey: nextDraftsByThreadKey };
           });
         },

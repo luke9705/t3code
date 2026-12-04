@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalDate:off globalTimers:off
-// Pi Code against one profile: the same data directory and origin for dev, start and ship.
+// L3 against one profile: the same data directory and origin for dev, start and ship.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -14,7 +14,7 @@ const home = NodeOS.homedir();
 const profileDir = NodePath.join(home, "Library", "Application Support", "Pi code");
 const releaseDir = NodePath.join(profileDir, "release", "server");
 const serverLog = NodePath.join(profileDir, "server.log");
-const stageRoot = NodePath.join(home, ".pi", "tmp");
+const ownerFile = NodePath.join(profileDir, "launcher-owner.json");
 
 const host = "127.0.0.1";
 const webPort = 3773;
@@ -37,11 +37,11 @@ const modes = [
 type Mode = (typeof modes)[number];
 const mode = process.argv[2] as Mode | undefined;
 if (mode === undefined || !modes.includes(mode)) {
-  console.log(`Usage: node scripts/pi-code.ts <${modes.join("|")}>`);
+  console.log(`Usage: node scripts/l3.ts <${modes.join("|")}>`);
   process.exit(2);
 }
 
-// Pi Code shares ~/.pi/agent/sessions with the Pi CLI; PI_CODING_AGENT_SESSION_DIR stays unset.
+// L3 shares ~/.pi/agent/sessions with the Pi CLI; PI_CODING_AGENT_SESSION_DIR stays unset.
 const profileEnv = (): NodeJS.ProcessEnv => ({
   HOME: home,
   USER: NodeOS.userInfo().username,
@@ -52,35 +52,66 @@ const profileEnv = (): NodeJS.ProcessEnv => ({
 });
 
 const portOwner = (port: number): number | undefined => {
-  const found = NodeChildProcess.spawnSync("lsof", ["-nP", "-t", `-iTCP:${port}`, "-sTCP:LISTEN"], {
-    encoding: "utf8",
-  }).stdout.trim();
+  const result = NodeChildProcess.spawnSync(
+    "lsof",
+    ["-nP", "-t", `-iTCP:${port}`, "-sTCP:LISTEN"],
+    { encoding: "utf8" },
+  );
+  if (result.error || (result.status !== 0 && (result.status !== 1 || result.stderr.trim())))
+    throw result.error ?? new Error(`Could not inspect port ${port}: ${result.stderr}`);
+  const found = result.stdout.trim();
   return found === "" ? undefined : Number(found.split("\n")[0]);
 };
 
-const stopPort = async (port: number): Promise<void> => {
-  const pid = portOwner(port);
-  if (pid === undefined) return;
-  process.kill(pid, "SIGTERM");
-  for (let i = 0; i < 100 && portOwner(port) === pid; i++) await NodeTimersPromises.setTimeout(200);
-  if (portOwner(port) === pid) throw new Error(`Port ${port} owner ${pid} did not stop`);
-  console.log(`Stopped ${pid} on ${port}`);
+type Owner = { pid: number; started: string; checkout: string };
+
+const startedAt = (pid: number) => {
+  if (!Number.isSafeInteger(pid) || pid <= 1) throw new Error("Invalid launcher PID");
+  const result = NodeChildProcess.spawnSync("ps", ["-p", String(pid), "-o", "lstart="], {
+    encoding: "utf8",
+    env: { ...process.env, LC_ALL: "C", TZ: "UTC" },
+  });
+  if (result.error || (result.status !== 0 && result.status !== 1))
+    throw result.error ?? new Error(`Could not inspect PID ${pid}`);
+  return result.stdout.trim();
 };
 
-// The dev runner is the parent of both dev servers; stopping it takes them down cleanly.
-const stopDevRunner = async (): Promise<void> => {
-  const found = NodeChildProcess.spawnSync("pgrep", ["-f", "scripts/dev-runner.ts dev"], {
-    encoding: "utf8",
-  }).stdout.trim();
-  for (const pid of found === "" ? [] : found.split("\n").map(Number)) {
-    try {
-      process.kill(pid, "SIGTERM");
-    } catch {
-      // Already gone.
-    }
+const recordChild = (child: NodeChildProcess.ChildProcess): Owner => {
+  if (child.pid === undefined) throw new Error("Could not spawn launcher child");
+  const owner = { pid: child.pid, started: startedAt(child.pid), checkout: repoRoot };
+  if (!owner.started) throw new Error(`Child ${owner.pid} exited during startup`);
+  try {
+    NodeFS.writeFileSync(ownerFile, JSON.stringify(owner), { flag: "wx", mode: 0o600 });
+  } catch (error) {
+    child.kill();
+    throw error;
   }
-  for (let i = 0; i < 100 && portOwner(serverPort) !== undefined; i++)
+  return owner;
+};
+
+const stopOwner = async (owner: Owner) => {
+  if (!owner.started) throw new Error("Invalid launcher receipt");
+  if (startedAt(owner.pid) !== owner.started) return;
+  if (owner.checkout !== repoRoot) throw new Error(`Already running from ${owner.checkout}`);
+  process.kill(owner.pid, "SIGTERM");
+  for (let i = 0; i < 100 && startedAt(owner.pid) === owner.started; i++)
     await NodeTimersPromises.setTimeout(200);
+  if (startedAt(owner.pid) === owner.started) throw new Error(`PID ${owner.pid} did not stop`);
+};
+
+const checkOwner = async (stop: boolean) => {
+  if (NodeFS.existsSync(ownerFile)) {
+    const owner: Owner = JSON.parse(NodeFS.readFileSync(ownerFile, "utf8"));
+    if (!owner.started) throw new Error("Invalid launcher receipt");
+    if (stop) await stopOwner(owner);
+    else if (startedAt(owner.pid) === owner.started)
+      throw new Error(`Already running from ${owner.checkout}`);
+    NodeFS.unlinkSync(ownerFile);
+  }
+  for (const port of [webPort, serverPort]) {
+    const pid = portOwner(port);
+    if (pid !== undefined) throw new Error(`Port ${port} in use by PID ${pid}; stop it manually.`);
+  }
 };
 
 const activeRunCount = (): number => {
@@ -131,7 +162,7 @@ const waitForOrigin = async (path: string): Promise<void> => {
 const status = () => {
   const web = portOwner(webPort);
   const api = portOwner(serverPort);
-  if (web === undefined && api === undefined) return console.log("Pi Code is not running.");
+  if (web === undefined && api === undefined) return console.log("L3 is not running.");
   const command = (pid: number | undefined) =>
     pid === undefined
       ? "-"
@@ -147,10 +178,8 @@ const status = () => {
 
 const dev = async (runnerMode: "dev" | "dev:desktop" = "dev"): Promise<void> => {
   await waitForIdle();
-  await stopDevRunner();
-  stopDesktopApp();
-  await stopPort(webPort);
-  await stopPort(serverPort);
+  await checkOwner(true);
+  NodeFS.mkdirSync(profileDir, { recursive: true });
   const child = NodeChildProcess.spawn(
     node,
     [
@@ -167,6 +196,7 @@ const dev = async (runnerMode: "dev" | "dev:desktop" = "dev"): Promise<void> => 
     ],
     { cwd: repoRoot, env: profileEnv(), stdio: "inherit" },
   );
+  recordChild(child);
   const stop = () => {
     child.kill("SIGINT");
   };
@@ -176,8 +206,8 @@ const dev = async (runnerMode: "dev" | "dev:desktop" = "dev"): Promise<void> => 
 };
 
 const start = async (): Promise<void> => {
-  if (portOwner(webPort) !== undefined) throw new Error(`Port ${webPort} is already in use.`);
-  NodeFS.mkdirSync(NodeFS.realpathSync.native(profileDir), { recursive: true });
+  await checkOwner(false);
+  NodeFS.mkdirSync(profileDir, { recursive: true });
   const log = NodeFS.openSync(serverLog, "a");
   const child = NodeChildProcess.spawn(
     node,
@@ -198,14 +228,21 @@ const start = async (): Promise<void> => {
       detached: true,
     },
   );
+  NodeFS.closeSync(log);
+  const owner = recordChild(child);
   child.unref();
-  await waitForOrigin("/");
-  console.log(`Started Pi Code release ${child.pid} on ${origin}`);
+  try {
+    await waitForOrigin("/");
+    if (startedAt(owner.pid) !== owner.started || portOwner(webPort) !== owner.pid)
+      throw new Error(`Release ${owner.pid} is not serving ${origin}`);
+  } catch (error) {
+    await stopOwner(owner);
+    throw error;
+  }
+  console.log(`Started L3 release ${child.pid} on ${origin}`);
 };
 
 const ship = async (): Promise<void> => {
-  await waitForIdle();
-  await stopDevRunner();
   console.log("Building web and server...");
   NodeChildProcess.execFileSync(vp, ["run", "--filter", "@t3tools/web", "build"], {
     cwd: repoRoot,
@@ -215,82 +252,78 @@ const ship = async (): Promise<void> => {
     cwd: repoRoot,
     stdio: "inherit",
   });
-  const stage = NodeFS.mkdtempSync(NodePath.join(stageRoot, "pi-code-ship-"));
+  const parent = NodePath.dirname(releaseDir);
+  NodeFS.mkdirSync(parent, { recursive: true });
+  const stage = NodeFS.mkdtempSync(NodePath.join(parent, "l3-ship-"));
   const next = NodePath.join(stage, "next");
   NodeFS.cpSync(NodePath.join(repoRoot, "apps", "server", "dist"), next, { recursive: true });
   NodeFS.cpSync(NodePath.join(repoRoot, "apps", "web", "dist"), NodePath.join(next, "client"), {
     recursive: true,
   });
-  await stopPort(webPort);
-  await stopPort(serverPort);
-  NodeFS.renameSync(releaseDir, NodePath.join(stage, "previous"));
-  NodeFS.renameSync(next, releaseDir);
-  await start();
-  console.log(`Previous release kept at ${NodePath.join(stage, "previous")}`);
+  NodeFS.accessSync(NodePath.join(next, "bin.mjs"));
+  NodeFS.accessSync(NodePath.join(next, "client", "index.html"));
+  await waitForIdle();
+  await checkOwner(true);
+  const previous = NodePath.join(stage, "previous");
+  let moved = false;
+  let activated = false;
+  try {
+    if (NodeFS.existsSync(releaseDir)) {
+      NodeFS.renameSync(releaseDir, previous);
+      moved = true;
+    }
+    NodeFS.renameSync(next, releaseDir);
+    activated = true;
+    await start();
+  } catch (error) {
+    if (activated) NodeFS.renameSync(releaseDir, next);
+    if (moved) NodeFS.renameSync(previous, releaseDir);
+    if (NodeFS.existsSync(releaseDir)) await start();
+    throw error;
+  }
+  if (moved) console.log(`Previous release kept at ${previous}`);
 };
 
 const desktopDir = NodePath.join(repoRoot, "apps", "desktop");
 const desktopMain = NodePath.join(desktopDir, "dist-electron", "main.cjs");
-const stopDesktopApp = (): void => {
-  const found = NodeChildProcess.spawnSync("pgrep", ["-f", desktopMain], {
-    encoding: "utf8",
-  }).stdout.trim();
-  for (const pid of found === "" ? [] : found.split("\n").map(Number)) {
-    try {
-      process.kill(pid, "SIGTERM");
-    } catch {
-      // Already gone.
-    }
-  }
-};
 
 // The built desktop app is the production flavor (T3 Code (Beta), t3code://) on this profile, so it
 // holds the same threads, settings and ports as the dev runner. The dev flavor exists only behind
 // Vite (`pnpm dev:desktop`).
 const desktop = async (): Promise<void> => {
   if (!NodeFS.existsSync(desktopMain)) {
-    throw new Error("No desktop build. Run `node scripts/pi-code.ts desktop:build` first.");
+    throw new Error("No desktop build. Run `node scripts/l3.ts desktop:build` first.");
   }
   await waitForIdle();
-  await stopDevRunner();
-  stopDesktopApp();
-  await stopPort(webPort);
-  await stopPort(serverPort);
+  await checkOwner(true);
+  NodeFS.mkdirSync(profileDir, { recursive: true });
   const env = {
     ...profileEnv(),
     T3CODE_PORT: String(serverPort),
     T3CODE_HOME: profileDir,
   };
-  const bundle = NodePath.resolve(desktopDir, ".electron-runtime", "T3 Code (Beta).app");
-  NodeChildProcess.execFileSync(
+  const executable = NodeChildProcess.execFileSync(
     node,
     [
       "-e",
-      `import(${JSON.stringify(NodePath.join(desktopDir, "scripts", "electron-launcher.mjs"))}).then((m) => m.resolveElectronLaunchCommand())`,
+      `import(${JSON.stringify(NodePath.join(desktopDir, "scripts", "electron-launcher.mjs"))}).then((m) => process.stdout.write("\\n" + JSON.stringify(m.resolveElectronLaunchCommand().electronPath)))`,
     ],
-    { cwd: desktopDir, env, stdio: "inherit" },
+    { cwd: desktopDir, env, encoding: "utf8" },
   );
-  // open(1) detaches the app from this shell, so it outlives the command that started it.
-  NodeChildProcess.execFileSync(
-    "open",
-    [
-      "-n",
-      "-a",
-      bundle,
-      "--env",
-      `T3CODE_PORT=${env.T3CODE_PORT}`,
-      "--env",
-      `T3CODE_HOME=${env.T3CODE_HOME}`,
-      "--args",
-      desktopMain,
-    ],
-    { stdio: "inherit" },
-  );
+  const electronPath: string = JSON.parse(executable.slice(executable.lastIndexOf("\n") + 1));
+  const child = NodeChildProcess.spawn(electronPath, [desktopMain], {
+    cwd: desktopDir,
+    env,
+    detached: true,
+    stdio: "ignore",
+  });
+  recordChild(child);
+  child.unref();
   for (let i = 0; i < 150 && portOwner(serverPort) === undefined; i++)
     await NodeTimersPromises.setTimeout(200);
   if (portOwner(serverPort) === undefined)
     throw new Error("The desktop app did not start its backend.");
-  console.log(`Pi Code desktop is running with profile ${profileDir} (API on ${serverPort})`);
+  console.log(`L3 desktop is running with profile ${profileDir} (API on ${serverPort})`);
 };
 
 const actions: Record<Mode, () => Promise<void>> = {
@@ -310,12 +343,7 @@ const actions: Record<Mode, () => Promise<void>> = {
   dev,
   start,
   ship,
-  stop: async () => {
-    await stopDevRunner();
-    stopDesktopApp();
-    await stopPort(webPort);
-    await stopPort(serverPort);
-  },
+  stop: () => checkOwner(true),
   status: async () => status(),
 };
 

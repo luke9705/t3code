@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { RunId, ScopedThreadRef } from "@t3tools/contracts";
 import type { ComponentProps } from "react";
 import { useIncrementalTimelineEntries } from "../../hooks/useIncrementalTimelineEntries";
 import type { TimelineEntriesInput, TimelineEntry } from "../../session-logic";
@@ -10,7 +10,9 @@ import {
 } from "../ChatView.logic";
 import { MessagesTimeline } from "./MessagesTimeline";
 
-function isHiddenPiModeEntry(entry: TimelineEntry): boolean {
+function isHiddenPiModeEntry(
+  entry: TimelineEntry,
+): entry is Extract<TimelineEntry, { kind: "message" }> {
   return (
     entry.kind === "message" &&
     entry.message.role === "user" &&
@@ -51,10 +53,24 @@ export function ThreadTimeline({
     visibleTurnItems,
   });
   const allEntries = draftEntries ?? serverEntries;
-  const entries =
-    hidePiModeCommands && allEntries.some(isHiddenPiModeEntry)
-      ? allEntries.filter((entry) => !isHiddenPiModeEntry(entry))
-      : allEntries;
+  let entries = allEntries;
+  if (hidePiModeCommands && allEntries.some(isHiddenPiModeEntry)) {
+    const modeRuns = new Set<RunId>();
+    for (const entry of allEntries) {
+      if (isHiddenPiModeEntry(entry) && entry.message.runId) modeRuns.add(entry.message.runId);
+    }
+    entries = allEntries.filter((entry) => {
+      if (isHiddenPiModeEntry(entry)) return false;
+      const item = entry.kind === "work" ? entry.entry.projectedItem?.item : undefined;
+      // A settled mode dialog isn't work; folding it produces a stray “Worked for” row.
+      return !(
+        item?.type === "user_input_request" &&
+        item.status === "completed" &&
+        item.runId &&
+        modeRuns.has(item.runId)
+      );
+    });
+  }
   const cacheable = !timelineHasEphemeralPreviewUrls(entries);
   const displayedEntries = resolveThreadSwitchTimeline({
     loading: detailLoading,

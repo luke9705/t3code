@@ -15,8 +15,7 @@ import {
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
 import { usePullRequestsSupported } from "../../state/environments";
-import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { PRODUCT_NAME } from "@t3tools/shared/productBrand";
 import {
   resolveEnvironmentIdentificationPillLabel,
   resolveSidebarStageBackdropVariant,
@@ -37,7 +36,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
-import { useSidebarPiCodeUpdates } from "./SidebarPiCodeUpdates";
+import { useSidebarL3Updates } from "./SidebarL3Updates";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
@@ -77,7 +76,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
       </div>
       <div className="relative z-10 flex h-8 min-w-0 flex-1 flex-wrap content-start items-center gap-x-2 overflow-hidden py-0.5">
         <div className="flex shrink-0 items-center gap-1">
-          <SidebarBrand onBackdrop={backdropVariant !== null} />
+          <SidebarBrand />
           {isElectron ? (
             <div className="hidden items-center md:flex">
               <HistoryNavigationButton direction="back" onBackdrop={backdropVariant !== null} />
@@ -117,7 +116,7 @@ export function SidebarBrandWidthProbe({
       ref={observeWidth}
     >
       <div className="ml-[var(--workspace-titlebar-content-left)] flex gap-1">
-        <SidebarBrandMark onBackdrop={false} />
+        <SidebarBrandMark />
         {isElectron ? <div className="w-[calc(2*var(--workspace-titlebar-control-size))]" /> : null}
       </div>
     </div>
@@ -167,43 +166,21 @@ function HistoryNavigationButton({
   );
 }
 
-function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
+function SidebarBrand() {
   const gt = useGT();
   return (
     <Link
-      aria-label={gt("{appName} home", { appName: "Pi Code" })}
-      className={cn(
-        "relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:flex",
-        onBackdrop ? "text-white" : "text-foreground",
-      )}
+      aria-label={gt("{appName} home", { appName: PRODUCT_NAME })}
+      className="relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:flex"
       to="/"
     >
-      <SidebarBrandMark onBackdrop={onBackdrop} />
+      <SidebarBrandMark />
     </Link>
   );
 }
 
-function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
-  return (
-    <span className="inline-flex min-w-0 items-center gap-2 text-sm font-medium tracking-tight">
-      <ProviderInstanceIcon
-        driverKind={ProviderDriverKind.make("pi")}
-        displayName="Pi"
-        showBadge={false}
-        className="size-3.5 shrink-0"
-        iconClassName={cn("size-3.5", onBackdrop && "fill-white!")}
-      />
-      <span
-        className={cn(
-          "truncate [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1",
-          onBackdrop ? "text-white/70" : "text-muted-foreground",
-        )}
-      >
-        {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
-        {"Code"}
-      </span>
-    </span>
-  );
+function SidebarBrandMark() {
+  return <span aria-hidden="true" />;
 }
 
 function SidebarUtilityItem({
@@ -308,8 +285,8 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
 });
 
 function SidebarUpdates() {
-  const updates = useSidebarPiCodeUpdates();
-  return <SidebarUpdatePill piCodeUpdates={updates} />;
+  const updates = useSidebarL3Updates();
+  return <SidebarUpdatePill l3Updates={updates} />;
 }
 
 export const SidebarChromeFooter = memo(function SidebarChromeFooter() {

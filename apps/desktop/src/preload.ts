@@ -11,6 +11,8 @@ import type {
 import { exposeClerkBridge } from "@clerk/electron/preload";
 import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 
+import { SYSTEM_LOCALE_PREFIX, IMPORT_LEGACY_STORAGE } from "./window/PreloadArguments.ts";
+import { PRIMARY_PASTE_DISABLED_ARGUMENT } from "./preview/GuestProtocol.ts";
 import * as IpcChannels from "./ipc/channels.ts";
 import { mergeLegacyLocalStorage } from "./legacyLocalStorageMerge.ts";
 
@@ -33,15 +35,19 @@ function isSnapShotEvent(value: unknown): value is DesktopSnapShotEvent {
 
 exposeClerkBridge({ passkeys: true });
 
+// Electron passes BrowserWindow.additionalArguments to sandboxed preloads.
+const preloadArgs = process.argv;
 // Runs before any app script reads localStorage. See DesktopLegacyLocalStorage.
-try {
-  const legacyItems: unknown = ipcRenderer.sendSync(IpcChannels.TAKE_LEGACY_LOCAL_STORAGE_CHANNEL);
-  if (typeof legacyItems === "object" && legacyItems !== null) {
-    if (mergeLegacyLocalStorage(window.localStorage, legacyItems as Record<string, string>)) {
-      void ipcRenderer.invoke(IpcChannels.COMPLETE_LEGACY_LOCAL_STORAGE_CHANNEL);
+if (preloadArgs.includes(IMPORT_LEGACY_STORAGE)) {
+  try {
+    const legacyItems: unknown = ipcRenderer.sendSync(IpcChannels.TAKE_LEGACY_LOCAL_STORAGE_CHANNEL);
+    if (typeof legacyItems === "object" && legacyItems !== null) {
+      if (mergeLegacyLocalStorage(window.localStorage, legacyItems as Record<string, string>)) {
+        void ipcRenderer.invoke(IpcChannels.COMPLETE_LEGACY_LOCAL_STORAGE_CHANNEL);
+      }
     }
-  }
-} catch {}
+  } catch {}
+}
 
 // oxlint-disable-next-line t3code/no-global-process-runtime -- Electron exposes the client platform in its sandboxed preload process.
 const clientPlatform = process.platform;
@@ -70,11 +76,10 @@ const syncHtmlFullscreen = () => {
 syncHtmlFullscreen();
 document.addEventListener("fullscreenchange", syncHtmlFullscreen);
 
-let primaryPasteEnabled = true;
-try {
-  primaryPasteEnabled =
-    ipcRenderer.sendSync(IpcChannels.GET_PRIMARY_PASTE_ENABLED_CHANNEL) !== false;
-} catch {}
+const primaryPasteEnabled = !preloadArgs.includes(PRIMARY_PASTE_DISABLED_ARGUMENT);
+const systemLocale = preloadArgs
+  .find((arg) => arg.startsWith(SYSTEM_LOCALE_PREFIX))
+  ?.slice(SYSTEM_LOCALE_PREFIX.length);
 
 if (!primaryPasteEnabled) {
   // Blink pastes the PRIMARY selection on a middle-click mouseup unless it is default-prevented.
@@ -133,10 +138,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   },
   revealWindow: () => ipcRenderer.invoke(IpcChannels.REVEAL_WINDOW_CHANNEL),
   getPrimaryPasteEnabled: () => primaryPasteEnabled,
-  getSystemLocale: () => {
-    const result = ipcRenderer.sendSync(IpcChannels.GET_SYSTEM_LOCALE_CHANNEL);
-    return typeof result === "string" ? result : null;
-  },
+  getSystemLocale: () => systemLocale ?? null,
   getPreferredSystemLanguages: () => {
     const result: unknown = ipcRenderer.sendSync(
       IpcChannels.GET_PREFERRED_SYSTEM_LANGUAGES_CHANNEL,
@@ -258,6 +260,12 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   readMedia: (url: string) => ipcRenderer.invoke(IpcChannels.READ_MEDIA_CHANNEL, url),
   checkSystemPermission: (pane: string) =>
     ipcRenderer.invoke(IpcChannels.CHECK_SYSTEM_PERMISSION_CHANNEL, pane),
+  ...(clientPlatform === "darwin"
+    ? {
+        correctSpelling: (input) =>
+          ipcRenderer.invoke(IpcChannels.MAC_TEXT_CORRECTION_CHANNEL, input),
+      }
+    : {}),
   appleSpeech: {
     supportedLocales: () =>
       ipcRenderer.invoke(IpcChannels.APPLE_SPEECH_AVAILABLE_CHANNEL, undefined),

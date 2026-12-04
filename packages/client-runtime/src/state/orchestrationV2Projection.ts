@@ -154,6 +154,15 @@ function shouldDropMissingPartialTurnItem(
     return false;
   }
   if (item.runId === null) {
+    // Session dialogs have no run ordinal; their pending request marks them as live.
+    if (
+      (item.type === "user_input_request" || item.type === "approval_request") &&
+      projection.runtimeRequests.some(
+        (request) => request.id === item.requestId && request.status === "pending",
+      )
+    ) {
+      return false;
+    }
     return isBelowPartialWindow(projection, item, latestLocalTurnOrdinal);
   }
   // A queued run keeps the ordinal it got when queued, so a steer sent later

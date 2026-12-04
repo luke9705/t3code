@@ -26,7 +26,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { PI_CODE_T3_BRIDGE } from "./mcpExtensionSource.ts";
+import { L3_T3_BRIDGE } from "./mcpExtensionSource.ts";
 import { buildPiRpcLaunch, resolvePiLaunchArgs } from "./mcpInjection.ts";
 import {
   makePiRpcConnection,
@@ -60,7 +60,7 @@ import {
 const PI_PRESENTATION = {
   displayName: "Pi",
   showInteractionModeToggle: false,
-  supportedRuntimeModes: PI_CODE_T3_BRIDGE.toolApprovals
+  supportedRuntimeModes: L3_T3_BRIDGE.toolApprovals
     ? (["approval-required", "auto-accept-edits", "full-access"] as const)
     : (["full-access"] as const),
   reportsContextWindow: true,

@@ -9,7 +9,7 @@ import type {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { parseKeybindingShortcut } from "@t3tools/shared/keybindings";
-import { app, shell } from "electron";
+import { app, session, shell } from "electron";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -28,6 +28,7 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopRendererHistory from "../hostMonitor/DesktopRendererHistory.ts";
+import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as BrowserSession from "./BrowserSession.ts";
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
@@ -190,6 +191,7 @@ vi.mock("electron", () => ({
     showItemInFolder,
   },
   session: {
+    defaultSession: { on: vi.fn() },
     fromPartition: vi.fn(),
   },
   webContents: {
@@ -243,6 +245,7 @@ const managerLayer = (platform: NodeJS.Platform = "darwin") =>
     ),
     Layer.provideMerge(DesktopBrowserHost.layer),
     Layer.provideMerge(layerBrowserSession),
+    Layer.provideMerge(DesktopClientSettings.layerTest()),
     Layer.provideMerge(
       Layer.mock(PreviewPasskeys.PreviewPasskeys)({
         bridgeEnabled: false,
@@ -643,6 +646,37 @@ describe("PreviewManager", () => {
     ),
   );
 
+  effectIt.effect("uses the desktop download location for preview stream saves", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const on = vi.mocked(session.defaultSession.on);
+        on.mockClear();
+        using _paths = vi.spyOn(app, "getPath").mockImplementation((name) => `/home/test/${name}`);
+        const webContents = {} as Electron.WebContents;
+        yield* manager.setMainWindow({
+          isDestroyed: () => false,
+          once: vi.fn(),
+          webContents,
+        } as never);
+        const listener = on.mock.calls.find(([event]) => event === "will-download")?.[1];
+        expect(listener).toBeDefined();
+        const save = vi.fn();
+        const item = {
+          getURL: () => "https://example.test/api/preview-stream/download?id=test",
+          getFilename: () => "report.zip",
+          setSaveDialogOptions: save,
+        };
+        Reflect.apply(listener!, undefined, [{}, item, {}]);
+        expect(save).not.toHaveBeenCalled();
+        Reflect.apply(listener!, undefined, [{}, item, webContents]);
+        expect(save).toHaveBeenLastCalledWith({ defaultPath: "/home/test/desktop/report.zip" });
+        yield* manager.setDownloadLocation("downloads");
+        Reflect.apply(listener!, undefined, [{}, item, webContents]);
+        expect(save).toHaveBeenLastCalledWith({ defaultPath: "/home/test/downloads/report.zip" });
+      }),
+    ),
+  );
+
   effectIt.effect.each([false, true])(
     "preserves simultaneous same-name downloads with an existing destination: %s",
     (existing) =>
@@ -680,6 +714,7 @@ describe("PreviewManager", () => {
             Layer.mergeAll(
               layerEnvironment,
               layerBrowserSession,
+              DesktopClientSettings.layerTest(),
               Layer.mock(DesktopBrowserHost.DesktopBrowserHost)({
                 attach: () => {},
                 detach: () => {},

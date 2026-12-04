@@ -8,6 +8,7 @@ import {
   AuthSettingsWriteScope,
   BrowserImportFailureReason,
   BROWSER_PROFILE_MAX_COUNT,
+  BrowserDownloadLocation,
   type BrowserLinkTarget,
   type BrowserProfile,
   BrowserSearchEngine,
@@ -17,6 +18,7 @@ import {
   BROWSER_RECORDING_FRAME_RATES,
   DEFAULT_BROWSER_AUTO_SHOW_FLOATING_PREVIEW,
   DEFAULT_BROWSER_PROFILE_ID,
+  DEFAULT_BROWSER_DOWNLOAD_LOCATION,
   DEFAULT_BROWSER_LINK_TARGET,
   DEFAULT_BROWSER_RECORDING_FRAME_RATE,
   DEFAULT_BROWSER_SEARCH_ENGINE,
@@ -681,6 +683,56 @@ function BrowserRecordingFrameRateSetting({ disabled }: { readonly disabled: boo
             {BROWSER_RECORDING_FRAME_RATES.map((rate) => (
               <SelectItem hideIndicator key={rate} value={String(rate)}>
                 {rate} fps
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      }
+    />
+  );
+}
+
+const DOWNLOAD_LOCATION_LABELS = { desktop: msg("Desktop"), downloads: msg("Downloads") };
+
+function BrowserDownloadLocationSetting({ disabled }: { readonly disabled: boolean }) {
+  const searchableSetting = useSearchableSetting();
+  const gt = useGT();
+  const m = useMessages();
+  const location = useClientSettings((settings) => settings.browserDownloadLocation);
+  const updateSettings = useUpdateScopedSettings();
+
+  return (
+    <SettingsRow
+      {...searchableSetting("browser-download-location")}
+      devicePreference
+      description={gt("Default folder for files saved from the preview browser.")}
+      resetAction={
+        !disabled && location !== DEFAULT_BROWSER_DOWNLOAD_LOCATION ? (
+          <SettingResetButton
+            ariaLabel={gt("Reset download location to default")}
+            onClick={() =>
+              updateSettings({ browserDownloadLocation: DEFAULT_BROWSER_DOWNLOAD_LOCATION })
+            }
+          />
+        ) : null
+      }
+      control={
+        <Select
+          disabled={disabled}
+          value={location}
+          onValueChange={(value) => {
+            if (value === "desktop" || value === "downloads") {
+              updateSettings({ browserDownloadLocation: value });
+            }
+          }}
+        >
+          <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt("Download location")}>
+            <SelectValue>{m(DOWNLOAD_LOCATION_LABELS[location])}</SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            {BrowserDownloadLocation.literals.map((value) => (
+              <SelectItem hideIndicator key={value} value={value}>
+                {m(DOWNLOAD_LOCATION_LABELS[value])}
               </SelectItem>
             ))}
           </SelectPopup>
@@ -1700,6 +1752,7 @@ export function BrowserSettingsPanel() {
         <SettingsUnavailableGroup message={desktopOnlyMessage}>
           <BrowserProfilesSetting disabled={desktopOnly} />
           <BrowserLinkTargetSetting disabled={desktopOnly} />
+          <BrowserDownloadLocationSetting disabled={desktopOnly} />
           <BrowserAutoShowFloatingPreviewSetting disabled={desktopOnly} />
         </SettingsUnavailableGroup>
         {/* Not desktop-only: web clients search from server-run browser tabs too. */}

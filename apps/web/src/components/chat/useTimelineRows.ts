@@ -11,7 +11,6 @@ import {
   type MessagesTimelineRowsInput,
   sameRowsInput,
   deriveMessagesTimelineRowsWithState,
-  type MessagesTimelineRow,
 } from "./MessagesTimeline.logic";
 import { type HandoffTimelineRun } from "./V2LifecycleRow";
 
@@ -79,7 +78,7 @@ export function useIncrementalTimelineRows(
   threadKey: string | null,
   remember: boolean,
   input: MessagesTimelineRowsInput,
-): MessagesTimelineRow[] {
+) {
   // Keyed on locale: without a GTProvider, useMessages() returns a new function every render.
   const locale = useLocale();
   const resolve = useMessages();
@@ -98,5 +97,5 @@ export function useIncrementalTimelineRows(
     if (remember)
       rememberReadyThreadTimeline({ threadKey, entries: prepared.input.timelineEntries, prepared });
   }, [remember, threadKey, prepared]);
-  return prepared.stable.result;
+  return { rows: prepared.stable.result, minimap: prepared.projection.minimap };
 }

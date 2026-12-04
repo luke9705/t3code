@@ -20,13 +20,16 @@ function measureComposerMultilinePrompt(body: HTMLElement): boolean | null {
 }
 
 /** Whether the prompt wraps, and the ref callback that measures it on the composer body. */
-export function useComposerMultilinePrompt(): readonly [
-  boolean,
-  (body: HTMLElement | null) => (() => void) | undefined,
-] {
-  const [isMultiline, setIsMultiline] = useState(false);
+export function useComposerMultilinePrompt(
+  enabled: boolean,
+): readonly [boolean | null, (body: HTMLElement | null) => (() => void) | undefined] {
+  const [isMultiline, setIsMultiline] = useState<boolean | null>(null);
   const observeBody = (body: HTMLElement | null) => {
     if (!body) return;
+    if (!enabled) {
+      setIsMultiline(null);
+      return;
+    }
     // Measuring reads layout, so one measurement per frame runs after all of the frame's DOM
     // writes instead of forcing a layout after each mutation.
     let frame: number | null = null;

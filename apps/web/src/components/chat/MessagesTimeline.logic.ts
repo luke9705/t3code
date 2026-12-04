@@ -453,15 +453,14 @@ export function resolveTimelineMinimapCurrentIndex(input: {
   if (input.visibleStart == null || input.visibleEnd == null) {
     return null;
   }
-  let precedingIndex: number | null = null;
-  for (const [index, rowIndex] of input.rowIndices.entries()) {
-    if (rowIndex >= input.visibleStart) {
-      // Prefer the first visible user message, otherwise the turn being read.
-      return rowIndex <= input.visibleEnd ? index : precedingIndex;
-    }
-    precedingIndex = index;
+  let low = 0;
+  let high = input.rowIndices.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (input.rowIndices[mid]! < input.visibleStart) low = mid + 1;
+    else high = mid;
   }
-  return precedingIndex;
+  return (input.rowIndices[low] ?? Infinity) <= input.visibleEnd ? low : low > 0 ? low - 1 : null;
 }
 
 function resolveTimelineSideGutter(viewportWidth: number, contentWidth: number): number {
@@ -1877,19 +1876,14 @@ export function deriveMessagesTimelineRows(
     );
   const runningCompactionRunId =
     activeRunIsCompaction && !compactionRunFinished ? unsettledRunId : null;
-  // Compacting on return holds back the message the user just sent, so the working row says why
-  // it is waiting. Any other compaction shows only its live divider, never both.
-  const compactsOnReturn =
-    runningCompactionRunId !== null && compactionRuns.get(runningCompactionRunId) === "onReturn";
   // The question is answered mid-turn, so the row times this compaction, not the turn.
   const resumeCompactionEntry =
     activeCompactionEntry?.entry.runId != null &&
     resumeCompactionAgeByEntryId.has(activeCompactionEntry.id)
       ? activeCompactionEntry
       : undefined;
-  const activeCompactionRunId = compactsOnReturn
-    ? runningCompactionRunId
-    : (resumeCompactionEntry?.entry.runId ?? null);
+  // Every compaction, scheduled or typed, shows its live divider; never a working row beside it.
+  const activeCompactionRunId = resumeCompactionEntry?.entry.runId ?? null;
   const endedRunId = input.latestRun?.turnEnded === true ? input.latestRun.runId : null;
   const zenAnswerLanded =
     input.toolCallVisibility === "zen" &&
@@ -1902,10 +1896,7 @@ export function deriveMessagesTimelineRows(
     nextRows.push({
       kind: "working",
       id: "working-indicator-row",
-      createdAt:
-        (compactsOnReturn ? undefined : resumeCompactionEntry?.entry.createdAt) ??
-        input.activeTurnStartedAt ??
-        null,
+      createdAt: resumeCompactionEntry?.entry.createdAt ?? input.activeTurnStartedAt ?? null,
       ...(activeCompactionRunId !== null ? { compacting: true as const } : {}),
     });
   };
@@ -2530,6 +2521,22 @@ export type MessagesTimelineRowsInput = Parameters<typeof deriveMessagesTimeline
 export interface MessagesTimelineRowsProjection {
   readonly input: MessagesTimelineRowsInput;
   readonly rows: MessagesTimelineRow[];
+  readonly minimap: ReturnType<typeof indexMinimapRows>;
+}
+
+export function indexMinimapRows(rows: ReadonlyArray<MessagesTimelineRow>) {
+  const userRows: number[] = [];
+  const assistantRows: number[] = [];
+  for (const [index, row] of rows.entries()) {
+    if (row.kind !== "message") continue;
+    if (row.message.role === "user") {
+      userRows.push(index);
+      assistantRows.push(-1);
+    } else if (row.message.role === "assistant" && userRows.length) {
+      assistantRows[userRows.length - 1] = index;
+    }
+  }
+  return { userRows, assistantRows };
 }
 
 /**
@@ -2749,12 +2756,12 @@ export function deriveMessagesTimelineRowsWithState(
   previous: MessagesTimelineRowsProjection | null = null,
   resolve: MessageResolver = m,
 ): MessagesTimelineRowsProjection {
-  return {
-    input,
-    rows:
-      (previous === null ? null : replaceStreamingMessageRows(input, previous)) ??
-      deriveMessagesTimelineRows(input, resolve),
-  };
+  if (previous !== null) {
+    const rows = replaceStreamingMessageRows(input, previous);
+    if (rows !== null) return { input, rows, minimap: previous.minimap };
+  }
+  const rows = deriveMessagesTimelineRows(input, resolve);
+  return { input, rows, minimap: indexMinimapRows(rows) };
 }
 
 export function computeStableMessagesTimelineRows(

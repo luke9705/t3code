@@ -10,8 +10,8 @@ export const T3_PI_RUNTIME_MODE_ENV = "T3_PI_RUNTIME_MODE";
 export const T3_PI_MCP_EXTENSION_PATH_ENV = "T3_PI_MCP_EXTENSION_PATH";
 export const PI_T3_SERVICE_TIER_COMMAND = "t3-service-tier";
 
-// Pi Code uses the bridge only for its embedded browser; Pi owns its prompt and approvals.
-export const PI_CODE_T3_BRIDGE = {
+// L3 uses the bridge only for its embedded browser; Pi owns its prompt and approvals.
+export const L3_T3_BRIDGE = {
   systemPromptGuidance: false,
   mcpTools: true,
   toolApprovals: false,
@@ -33,7 +33,7 @@ const RUNTIME_MODE_ENV = ${JSON.stringify(T3_PI_RUNTIME_MODE_ENV)};
 const EXTENSION_PATH_ENV = ${JSON.stringify(T3_PI_MCP_EXTENSION_PATH_ENV)};
 const ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim())};
 const PULL_REQUEST_LINKING_INSTRUCTIONS = ${JSON.stringify(PULL_REQUEST_LINKING_INSTRUCTIONS)};
-const BRIDGE = ${JSON.stringify(PI_CODE_T3_BRIDGE)};
+const BRIDGE = ${JSON.stringify(L3_T3_BRIDGE)};
 const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_T3_SERVICE_TIER_COMMAND)};
 const PROTOCOL = "2025-06-18";
 const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);

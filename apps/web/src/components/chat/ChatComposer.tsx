@@ -70,6 +70,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type ReactNode,
 } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { flushSync } from "react-dom";
@@ -420,6 +421,7 @@ export interface ChatComposerProps {
   onHeldRequestIdsChange: (requestIds: ReadonlySet<string>) => void;
   pendingUserInputs: PendingUserInput[];
   piMode?: "build" | "plan";
+  piExtensionStatus?: ReactNode;
   piGoalState?: "active" | "paused" | null;
   piTrackingState?: "active" | "paused" | null;
   onTogglePiMode?: (command: "/plan on" | "/plan off") => void;
@@ -1118,8 +1120,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     null,
   );
   const [composerMenuAnchor, setComposerMenuAnchor] = useState<HTMLDivElement | null>(null);
-  const [hasWrappedPrompt, observeWrappedPrompt] = useComposerMultilinePrompt();
-  const hasMultilinePrompt = prompt.includes("\n") || hasWrappedPrompt;
+  const [hasWrappedPrompt, observeWrappedPrompt] = useComposerMultilinePrompt(isMobileViewport);
+  // A saved draft must be visible for the first narrow-layout measurement.
+  const hasMultilinePrompt = prompt.includes("\n") || (hasWrappedPrompt ?? prompt.length > 0);
   // A pending question stays expanded: its card moves into the banner dock,
   // so collapsing would leave the surface empty and squashed beneath it.
   const isComposerCollapsedMobile =
@@ -3674,7 +3677,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     ) : null;
   const activePiMode = props.piMode;
   const showPiStatuses =
-    !dictationTakesFooter && (props.piGoalState != null || props.piTrackingState != null);
+    !dictationTakesFooter &&
+    (props.piExtensionStatus != null || props.piGoalState != null || props.piTrackingState != null);
   const piModeControl =
     activePiMode !== undefined &&
     props.onTogglePiMode &&
@@ -3682,6 +3686,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     pendingUserInputs.length === 0 ? (
       <ComposerControl
         type="button"
+        className={props.piExtensionStatus != null && !dictationTakesFooter ? "pe-1" : undefined}
         onClick={() => props.onTogglePiMode?.(activePiMode === "plan" ? "/plan off" : "/plan on")}
         aria-pressed={activePiMode === "plan"}
         aria-label={activePiMode === "plan" ? gt("Plan mode") : gt("Build mode")}
@@ -4122,7 +4127,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               >
                 {(piModeControl && !dictationTakesFooter) || showPiStatuses ? (
                   <div className="me-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                    {piModeControl}
+                    {!dictationTakesFooter && (piModeControl || props.piExtensionStatus != null) ? (
+                      <div className="flex min-w-0 items-center">
+                        {piModeControl}
+                        {props.piExtensionStatus}
+                      </div>
+                    ) : null}
                     {showPiStatuses && props.piGoalState != null ? (
                       <span className="text-xs text-muted-foreground">
                         {props.piGoalState === "active"

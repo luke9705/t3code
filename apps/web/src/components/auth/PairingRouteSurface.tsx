@@ -87,6 +87,31 @@ export function PairingRouteSurface({
     autoSubmit(autoPairToken);
   }, [autoPairToken]);
 
+  if (
+    auth.bootstrapMethods.includes("desktop-bootstrap") &&
+    !auth.bootstrapMethods.includes("one-time-token")
+  ) {
+    if (isSubmitting) {
+      return <PairingPendingSurface />;
+    }
+
+    return (
+      <StandalonePage>
+        <StandalonePageHeader title={gt("Open in desktop app")} description={null} />
+        {errorMessage ? (
+          <Alert variant="error" className="mt-5">
+            <AlertDescription>{errorMessage}</AlertDescription>
+          </Alert>
+        ) : null}
+        <div className="mt-6">
+          <Button onClick={() => window.location.reload()} size="sm" variant="outline">
+            <T>Reload app</T>
+          </Button>
+        </div>
+      </StandalonePage>
+    );
+  }
+
   return (
     <StandalonePage>
       <StandalonePageHeader
@@ -305,21 +330,10 @@ function describeSupportedMethods(
   bootstrapMethods: ReadonlyArray<string>,
   resolve: MessageResolver,
 ): string {
-  if (
-    bootstrapMethods.includes("desktop-bootstrap") &&
-    bootstrapMethods.includes("one-time-token")
-  ) {
-    return resolve(
-      msg(
-        "Desktop-managed pairing and one-time pairing tokens are both accepted for this environment.",
-      ),
-    );
-  }
-
   if (bootstrapMethods.includes("desktop-bootstrap")) {
     return resolve(
       msg(
-        "This environment is desktop-managed. Open it from the desktop app or paste a bootstrap credential if one was issued explicitly.",
+        "Desktop-managed pairing and one-time pairing tokens are both accepted for this environment.",
       ),
     );
   }

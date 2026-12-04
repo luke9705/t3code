@@ -274,12 +274,13 @@ export function ComposerControlsBar(props: {
     measuredHiddenBlockCount,
   });
   const controlSize = composerControlsCollapsed ? "xs" : "sm";
-  // Existing Pi processes can still publish an unprefixed or missing decode rate.
+  // Existing Pi processes can still publish the legacy metrics label.
   const piFooterMetrics =
     props.piFooterMetrics
       ?.replace(/^(?=\d+(?:\.\d+)? tok\/s(?: · |$))/, "TPS ")
-      .replace(/^(?=TTFT )/, "TPS ~ · ") ??
-    (props.piContextWindow ? "TPS ~ · TTFT ~ · Cache ~" : undefined);
+      .replace(/^(?=TTFT )/, "TPS ~ · ")
+      .replace(/(^| · )Cache /, "$1CH ") ??
+    (props.piContextWindow ? "TPS ~ · TTFT ~ · CH ~" : undefined);
   const gt = useGT();
   const m = useMessages();
   const applyThreadModelPick = useApplyThreadModelPick();

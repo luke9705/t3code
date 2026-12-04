@@ -295,10 +295,31 @@ const layerBase: Layer.Layer<
       OrchestrationV2DomainEvent["type"],
       PubSub.PubSub<OrchestrationV2StoredEvent>
     >();
+    const threadFeeds = new Map<ThreadId, { bus: typeof liveEvents; viewers: number }>();
+    const acquireThreadFeed = (threadId: ThreadId) =>
+      Effect.acquireRelease(
+        Effect.gen(function* () {
+          const bus =
+            threadFeeds.get(threadId)?.bus ??
+            (yield* PubSub.unbounded<OrchestrationV2StoredEvent>());
+          const feed = threadFeeds.get(threadId) ?? { bus, viewers: 0 };
+          feed.viewers++;
+          threadFeeds.set(threadId, feed);
+          return feed;
+        }),
+        (feed) =>
+          Effect.sync(() => {
+            if (--feed.viewers === 0) threadFeeds.delete(threadId);
+          }),
+      );
     const publishLiveEvents =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(function* (events: ReadonlyArray<OrchestrationV2StoredEvent>) {
         yield* PubSub.publishAll(liveEvents, events);
+        for (const stored of events) {
+          const feed = threadFeeds.get(stored.event.threadId);
+          if (feed) yield* PubSub.publish(feed.bus, stored);
+        }
         for (const [type, pubsub] of liveEventsByType) {
           yield* PubSub.publishAll(
             pubsub,
@@ -307,9 +328,7 @@ const layerBase: Layer.Layer<
         }
       });
     const publishStoredEvents = (events: ReadonlyArray<OrchestrationV2StoredEvent>) =>
-      eventStore
-        .publishCommitted(events)
-        .pipe(Effect.andThen(publishLiveEvents(events)));
+      eventStore.publishCommitted(events).pipe(Effect.andThen(publishLiveEvents(events)));
 
     // Serialize commit and publish; reordered publication makes clients drop earlier sequences.
     const publishLane = yield* Semaphore.make(1);
@@ -659,10 +678,7 @@ const layerBase: Layer.Layer<
           yield* applyStoredEvents(storedEvents);
           return { committed: true as const, storedEvents };
         }),
-        (result) =>
-          result.committed
-            ? publishStoredEvents(result.storedEvents)
-            : Effect.void,
+        (result) => (result.committed ? publishStoredEvents(result.storedEvents) : Effect.void),
       );
     });
 
@@ -688,10 +704,7 @@ const layerBase: Layer.Layer<
           yield* applyStoredEvents(storedEvents);
           return { committed: true as const, storedEvents };
         }),
-        (result) =>
-          result.committed
-            ? publishStoredEvents(result.storedEvents)
-            : Effect.void,
+        (result) => (result.committed ? publishStoredEvents(result.storedEvents) : Effect.void),
       );
 
     const writeIfProviderThreadUnchangedEffect = Effect.fn(
@@ -1018,7 +1031,9 @@ const layerBase: Layer.Layer<
       return Stream.unwrap(
         Effect.gen(function* () {
           let pubsub = liveEvents;
-          if (input?.eventType !== undefined) {
+          if (input?.threadId !== undefined) {
+            pubsub = (yield* acquireThreadFeed(input.threadId)).bus;
+          } else if (input?.eventType !== undefined) {
             const existing = liveEventsByType.get(input.eventType);
             if (existing !== undefined) {
               pubsub = existing;

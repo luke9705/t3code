@@ -553,40 +553,49 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     // Sending now would leave a still-converting pasted image out of the turn, so wait for it.
     if (nativeImageSubmit.deferSend(followUp)) return;
     if (pendingPastedTextAttachmentCountRef.current > 0) return;
-    if (usageLimitsOffered && isUsageLimitsCommand(draftMessage) && draftAttachments.length === 0) {
-      if (openUsageLimits()) onChangeDraftMessage("");
-      return;
-    }
     const threadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
     if (inFlightThreadIdsRef.current.has(threadKey)) return;
     inFlightThreadIdsRef.current.add(threadKey);
-    await inputRef.current?.flushPendingInput();
-    const draftAtSend = getComposerDraftSnapshot(composerDraftKey);
-    const stillSendable = () => {
-      const draft = getComposerDraftSnapshot(composerDraftKey);
-      return (
-        pendingPastedTextAttachmentCountRef.current === 0 &&
-        pendingNativeImagePasteCountRef.current === 0 &&
-        draft.text === draftAtSend.text &&
-        draft.attachments.length === draftAtSend.attachments.length &&
-        draft.attachments.every(
-          (attachment, index) => attachment.id === draftAtSend.attachments[index]?.id,
-        )
-      );
-    };
-    const sent = await settlePromise(() => onSendMessage(followUp, stillSendable));
-    inFlightThreadIdsRef.current.delete(threadKey);
-    if (AsyncResult.isFailure(sent)) {
-      console.error("[composer] send failed", squashAtomCommandFailure(sent));
-      return;
+    try {
+      await inputRef.current?.flushPendingInput();
+      const draftAtSend = getComposerDraftSnapshot(composerDraftKey);
+      if (pendingPastedTextAttachmentCountRef.current || pendingNativeImagePasteCountRef.current)
+        return;
+      if (
+        usageLimitsOffered &&
+        isUsageLimitsCommand(draftAtSend.text) &&
+        draftAtSend.attachments.length === 0
+      ) {
+        if (openUsageLimits()) onChangeDraftMessage("");
+        return;
+      }
+      const stillSendable = () => {
+        const draft = getComposerDraftSnapshot(composerDraftKey);
+        return (
+          pendingPastedTextAttachmentCountRef.current === 0 &&
+          pendingNativeImagePasteCountRef.current === 0 &&
+          draft.text === draftAtSend.text &&
+          draft.attachments.length === draftAtSend.attachments.length &&
+          draft.attachments.every(
+            (attachment, index) => attachment.id === draftAtSend.attachments[index]?.id,
+          )
+        );
+      };
+      const sent = await settlePromise(() => onSendMessage(followUp, stillSendable));
+      if (AsyncResult.isFailure(sent)) {
+        console.error("[composer] send failed", squashAtomCommandFailure(sent));
+        return;
+      }
+      if (sent.value === null) return;
+      // Arm after send so preference reads and native Activity startup do not delay tap-frame feedback.
+      armAgentAwarenessLiveActivityForLocalWork({
+        environmentId: props.environmentId,
+        threadTitle: props.selectedThread.title,
+        projectTitle: props.environmentLabel ?? "T3 Code",
+      });
+    } finally {
+      inFlightThreadIdsRef.current.delete(threadKey);
     }
-    if (sent.value === null) return;
-    // Arm after send so preference reads and native Activity startup do not delay tap-frame feedback.
-    armAgentAwarenessLiveActivityForLocalWork({
-      environmentId: props.environmentId,
-      threadTitle: props.selectedThread.title,
-      projectTitle: props.environmentLabel ?? "T3 Code",
-    });
   };
 
   const nativeImageSubmit = useSubmitAfterNativeImages({

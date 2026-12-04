@@ -1,4 +1,4 @@
-import type { MessageId, ThreadId } from "@t3tools/contracts";
+import type { MessageId } from "@t3tools/contracts";
 import { parseUrl } from "@t3tools/shared/url";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -13,25 +13,25 @@ import { collectUserMessageBlobPreviewUrls } from "../ChatView.logic";
  * previews stay in `handoff` until the server's copies load (see useAttachmentPreviewHandoff).
  */
 export interface OptimisticUserMessages {
-  readonly threadId: ThreadId;
+  readonly threadKey: string;
   readonly messages: ChatMessage[];
   readonly handoff: Readonly<Record<string, ReadonlyArray<string>>>;
 }
 
-export function emptyOptimisticUserMessages(threadId: ThreadId): OptimisticUserMessages {
-  return { threadId, messages: [], handoff: {} };
+export function emptyOptimisticUserMessages(threadKey: string): OptimisticUserMessages {
+  return { threadKey, messages: [], handoff: {} };
 }
 
 /**
- * The view's state for `threadId`: the previous thread's messages are released when the thread
+ * The view's state for the environment-scoped thread key: the previous thread's messages are released when the thread
  * changes, and acknowledged messages are moved out of `messages`. Returns `state` when nothing changes.
  */
 export function reconcileOptimisticUserMessages(
   state: OptimisticUserMessages,
-  threadId: ThreadId,
+  threadKey: string,
   acknowledgedIds: ReadonlySet<MessageId>,
 ): OptimisticUserMessages {
-  if (state.threadId !== threadId) return emptyOptimisticUserMessages(threadId);
+  if (state.threadKey !== threadKey) return emptyOptimisticUserMessages(threadKey);
   if (!state.messages.some((message) => acknowledgedIds.has(message.id))) return state;
   const messages: ChatMessage[] = [];
   const handoff: Record<string, ReadonlyArray<string>> = { ...state.handoff };
@@ -49,10 +49,10 @@ export function reconcileOptimisticUserMessages(
 /** Applies a send-path update. An update for a thread the view has since left is dropped. */
 export function applyOptimisticUserMessagesAction(
   state: OptimisticUserMessages,
-  threadId: ThreadId,
+  threadKey: string,
   action: SetStateAction<ChatMessage[]>,
 ): OptimisticUserMessages {
-  if (state.threadId !== threadId) return state;
+  if (state.threadKey !== threadKey) return state;
   const next = typeof action === "function" ? action(state.messages) : action;
   const unchanged =
     next.length === state.messages.length &&
@@ -62,10 +62,10 @@ export function applyOptimisticUserMessagesAction(
 
 export function dropOptimisticHandoff(
   state: OptimisticUserMessages,
-  threadId: ThreadId,
+  threadKey: string,
   messageId: MessageId,
 ): OptimisticUserMessages {
-  if (state.threadId !== threadId || !(messageId in state.handoff)) return state;
+  if (state.threadKey !== threadKey || !(messageId in state.handoff)) return state;
   const { [messageId]: _released, ...handoff } = state.handoff;
   return { ...state, handoff };
 }
@@ -76,17 +76,17 @@ export function dropOptimisticHandoff(
  * server's row, so releasing its message (a send failing after the ack) leaves it to the handoff.
  */
 export interface OptimisticBlobPreviews {
-  readonly track: (threadId: ThreadId, message: ChatMessage) => void;
+  readonly track: (threadKey: string, message: ChatMessage) => void;
   readonly handOff: (state: OptimisticUserMessages) => void;
-  readonly revoke: (threadId: ThreadId, previewUrls: ReadonlyArray<string>) => void;
-  readonly release: (threadId: ThreadId, message: ChatMessage) => void;
-  readonly revokeThread: (threadId: ThreadId) => void;
+  readonly revoke: (threadKey: string, previewUrls: ReadonlyArray<string>) => void;
+  readonly release: (threadKey: string, message: ChatMessage) => void;
+  readonly revokeThread: (threadKey: string) => void;
 }
 
 export function createOptimisticBlobPreviews(): OptimisticBlobPreviews {
-  const ownedByThread = new Map<ThreadId, Set<string>>();
+  const ownedByThread = new Map<string, Set<string>>();
   const handedOff = new Set<string>();
-  const revoke = (threadId: ThreadId, previewUrls: ReadonlyArray<string>) => {
+  const revoke = (threadId: string, previewUrls: ReadonlyArray<string>) => {
     const owned = ownedByThread.get(threadId);
     for (const previewUrl of previewUrls) {
       owned?.delete(previewUrl);

@@ -38,7 +38,7 @@ import { type DraftId } from "../composerDraftStore";
 import { openDiffFilePrimaryAction } from "../diffFileActions";
 import { toolCallDiff } from "../lib/toolCallDiff";
 import { derivePiRunIds } from "@t3tools/client-runtime/state/thread-checkpoints";
-import { useCheckpointDiff, useTurnItemDetail } from "~/state/queries";
+import { useCheckpointDiff, useTurnItemDetails } from "~/state/queries";
 import { revisionedQuery } from "~/state/revisionedQuery";
 import { cn } from "~/lib/utils";
 import {
@@ -376,15 +376,18 @@ export default function DiffPanel({
     diffSelection.kind === "unstaged" ||
     diffSelection.kind === "commit";
   const toolCallItems = useQuietThreadVisibleTurnItems(toolCallSelection ? routeThreadRef : null);
-  const toolCallDetail = useTurnItemDetail(
-    toolCallSelection && routeThreadRef
-      ? {
-          ...resolveToolCallDiffTarget(toolCallSelection, toolCallItems),
-          environmentId: routeThreadRef.environmentId,
-        }
-      : null,
+  const toolCallTargets = toolCallSelection
+    ? [toolCallSelection, ...(toolCallSelection.relatedEdits ?? [])].map((target) => {
+        const { threadId, itemId, revision } = resolveToolCallDiffTarget(target, toolCallItems);
+        return { threadId, itemId, revision };
+      })
+    : [];
+  const toolCallDetails = useTurnItemDetails(
+    routeThreadRef?.environmentId,
+    toolCallTargets,
+    messages,
   );
-  const toolCallItem = toolCallDetail.data?.item;
+  const groupedToolEdits = toolCallTargets.length > 1;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- rewrites the persisted diff store selection to the latest turn when the selected turn disappears
   useEffect(() => {
@@ -415,7 +418,7 @@ export default function DiffPanel({
         orderedTurnDiffSummaries[0]);
   const selectedCheckpointTurnCount = selectedTurn?.checkpointTurnCount;
   const reviewSectionId = toolCallSelection
-    ? `tool-call:${toolCallSelection.threadId}:${toolCallSelection.itemId}`
+    ? `tool-call:${toolCallSelection.threadId}:${toolCallTargets.map(({ itemId }) => itemId).join(":")}`
     : selectedTurn
       ? `turn:${selectedTurn.runId}`
       : selectedCommitSha !== null
@@ -521,8 +524,13 @@ export default function DiffPanel({
         ? gt("Uncommitted")
         : gt("Changes");
   const selectedTurnLabel = gt("Turn {count}", { count: selectedCheckpointTurnCount ?? "?" });
+  const toolCallLabel = groupedToolEdits
+    ? gt("{count, plural, one {{count} edit} other {{count} edits}}", {
+        count: toolCallTargets.length,
+      })
+    : gt("Tool call");
   const selectedScopeLabel = toolCallSelection
-    ? gt("Tool call")
+    ? toolCallLabel
     : selectedRunId === null
       ? selectedCommitSha !== null
         ? (selectedCommitSubject ?? gt("Commit", { $context: "a git commit" }))
@@ -531,7 +539,7 @@ export default function DiffPanel({
         ? gt("Latest turn")
         : selectedTurnLabel;
   const reviewSectionTitle = toolCallSelection
-    ? gt("Tool call")
+    ? toolCallLabel
     : selectedTurn
       ? selectedTurnLabel
       : selectedGitScopeLabel;
@@ -556,10 +564,18 @@ export default function DiffPanel({
   const preview = branchDiffPreview.data;
   const gitDiff = selectedGitSource?.diff;
 
-  const toolCallPreview =
-    toolCallSelection && toolCallItem?.type === "file_change"
-      ? toolCallDiff(toolCallItem, activeCwd, messages)
-      : null;
+  const toolCallPreviews = toolCallDetails.data.flatMap((detail, index) => {
+    const item = detail?.item;
+    return item?.type === "file_change"
+      ? [{ id: item.id, index, preview: toolCallDiff(item, activeCwd, messages) }]
+      : [];
+  });
+  const toolCallPatchSections = groupedToolEdits
+    ? toolCallPreviews.flatMap(({ id, preview }) =>
+        preview.patch?.trim() ? [{ key: id, relativePath: "", diff: preview.patch }] : [],
+      )
+    : [];
+  const toolCallContent = toolCallPreviews.filter(({ preview }) => preview.content.length > 0);
   const turnSections =
     selectedTurn && activeCheckpointDiff.data
       ? turnDiffSections(activeCheckpointDiff.data, threadFolderName)
@@ -574,32 +590,27 @@ export default function DiffPanel({
     repositorySections.find((section) => section.key === repositoryFilter) ?? null;
   const shownSections = selectedSection ? [selectedSection] : repositorySections;
   const selectedPatch = toolCallSelection
-    ? toolCallPreview?.patch
+    ? groupedToolEdits
+      ? undefined
+      : toolCallPreviews[0]?.preview.patch
     : selectedTurn
       ? shownSections.length > 0
         ? shownSections.map((section) => section.diff).join("\n")
         : activeCheckpointDiff.data?.diff
       : gitDiff;
   const isSelectedPatchTruncated =
-    toolCallPreview?.truncated === true ||
+    toolCallPreviews.some(({ preview }) => preview.truncated) ||
     (isGitSelection && selectedGitSource?.truncated === true) ||
     (!toolCallSelection &&
       selectedTurn !== undefined &&
       selectedPatch?.endsWith(CHECKPOINT_DIFF_TRUNCATED_MARKER) === true);
-  const selectedPatchQuery = toolCallSelection
-    ? toolCallDetail
-    : selectedTurn
-      ? activeCheckpointDiff
-      : branchDiffPreview;
-  const isLoadingSelectedPatch =
-    selectedPatchQuery.isPending &&
-    (selectedPatchQuery.data === null ||
-      (isGitSelection && preview?.incomplete === true && selectedGitSource?.files?.length === 0));
-  const selectedPatchError = toolCallSelection
-    ? toolCallDetail.error
-    : selectedTurn
-      ? activeCheckpointDiff.error
-      : branchDiffPreview.error;
+  const selectedPatchQuery = selectedTurn ? activeCheckpointDiff : branchDiffPreview;
+  const isLoadingSelectedPatch = toolCallSelection
+    ? toolCallDetails.isPending
+    : selectedPatchQuery.isPending &&
+      (selectedPatchQuery.data === null ||
+        (isGitSelection && preview?.incomplete === true && selectedGitSource?.files?.length === 0));
+  const selectedPatchError = toolCallSelection ? toolCallDetails.error : selectedPatchQuery.error;
   const hasResolvedPatch = typeof selectedPatch === "string";
   const hasNoNetChanges =
     hasResolvedPatch &&
@@ -613,19 +624,24 @@ export default function DiffPanel({
       ? selectedGitSource
       : null;
   const renderablePatch =
-    shownSections.length > 0
-      ? getRenderablePatchSections(shownSections, `diff-panel:${resolvedTheme}`)
-      : getRenderablePatch(
-          lazySource ? undefined : selectedPatch,
-          `diff-panel:${resolvedTheme}`,
-          {
-            compactPartialHunkOffsets: isGitSelection,
-            ...(toolCallSelection ? { ignoreWhitespace: diffIgnoreWhitespace } : {}),
-          },
-          messages,
-        );
+    toolCallPatchSections.length > 0
+      ? getRenderablePatchSections(toolCallPatchSections, `diff-panel:${resolvedTheme}`, {
+          ignoreWhitespace: diffIgnoreWhitespace,
+        })
+      : shownSections.length > 0
+        ? getRenderablePatchSections(shownSections, `diff-panel:${resolvedTheme}`)
+        : getRenderablePatch(
+            lazySource ? undefined : selectedPatch,
+            `diff-panel:${resolvedTheme}`,
+            {
+              compactPartialHunkOffsets: isGitSelection,
+              ...(toolCallSelection ? { ignoreWhitespace: diffIgnoreWhitespace } : {}),
+            },
+            messages,
+          );
+  const toolCallItem = toolCallDetails.data[0]?.item;
   const recordedToolCallFileCount =
-    toolCallSelection && toolCallItem?.type === "file_change"
+    !groupedToolEdits && toolCallItem?.type === "file_change"
       ? (toolCallItem.changes?.length ?? 0)
       : 0;
   const omittedToolCallFiles =
@@ -1633,31 +1649,47 @@ export default function DiffPanel({
                 )}
               </p>
             )}
-            {selectedPatchError && !renderablePatch && (
+            {selectedPatchError && (groupedToolEdits || !renderablePatch) && (
               <div className="px-3">
                 <p className="mb-2 text-2xs text-error/80">{selectedPatchError}</p>
               </div>
             )}
-            {!renderablePatch && toolCallPreview && toolCallPreview.content.length > 0 ? (
-              <div className="min-h-0 flex-1 space-y-3 overflow-auto p-3 text-xs">
+            {toolCallContent.length > 0 && (
+              <div
+                className={cn(
+                  "min-h-0 space-y-3 overflow-auto p-3 text-xs",
+                  renderablePatch ? "max-h-1/3 shrink-0 border-b border-border" : "flex-1",
+                )}
+              >
                 <p className="text-muted-foreground">
                   <T>The provider recorded file content without a diff.</T>
                 </p>
-                {toolCallPreview.content.map(({ label, text }) => (
-                  <div key={label} className="space-y-1">
-                    <p className="text-muted-foreground">{label}</p>
-                    <pre
-                      className={cn(
-                        "overflow-auto font-mono text-2xs",
-                        wordWrap && "whitespace-pre-wrap wrap-break-word",
-                      )}
-                    >
-                      {text === "" ? gt("Empty content.") : text}
-                    </pre>
+                {toolCallContent.map(({ id, index, preview }) => (
+                  <div key={id} className="space-y-3">
+                    {groupedToolEdits && (
+                      <p className="text-muted-foreground">
+                        {gt("Edit {number}", { number: index + 1 })}
+                      </p>
+                    )}
+                    {preview.content.map(({ label, text }) => (
+                      <div key={label} className="space-y-1">
+                        <p className="text-muted-foreground">{label}</p>
+                        <pre
+                          className={cn(
+                            "overflow-auto font-mono text-2xs",
+                            wordWrap && "whitespace-pre-wrap wrap-break-word",
+                          )}
+                        >
+                          {text === "" ? gt("Empty content.") : text}
+                        </pre>
+                      </div>
+                    ))}
                   </div>
                 ))}
               </div>
-            ) : !renderablePatch && !lazySource ? (
+            )}
+            {!renderablePatch && toolCallContent.length > 0 ? null : !renderablePatch &&
+              !lazySource ? (
               isLoadingSelectedPatch ? (
                 <DiffPanelLoadingState
                   label={

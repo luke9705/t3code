@@ -400,6 +400,26 @@ export function isContextCompactionActivityGroup(entry: ThreadFeedActivityGroup)
   );
 }
 
+// Only these entries affect labels; a streaming suffix shares the settled prefix's inputs.
+const compactionInputsByFeed = new WeakMap<
+  ReadonlyArray<ThreadFeedEntry>,
+  ReadonlyArray<ThreadFeedEntry>
+>();
+export function compactionLabelInputs(feed: ReadonlyArray<ThreadFeedEntry>) {
+  return compactionInputsByFeed.get(feed) ?? feed;
+}
+
+function affectsCompactionLabels(entry: ThreadFeedEntry) {
+  if (entry.type === "message")
+    return entry.message.runId !== null && idleCompactionOf(entry.message) !== undefined;
+  return (
+    entry.type === "activity-group" &&
+    entry.runId !== null &&
+    (isContextCompactionActivityGroup(entry) ||
+      entry.activities.some((activity) => activity.workEntry.questionAnswer !== undefined))
+  );
+}
+
 export function threadFeedCompactionLabels(
   feed: ReadonlyArray<ThreadFeedEntry>,
   resolve: MessageResolver = m,
@@ -2472,6 +2492,7 @@ interface ThreadFeedBuild {
   readonly foldedAnswerRunIdByMessageId: ReadonlyMap<string, RunId | null>;
   readonly delegatedChildrenByRun: ReadonlyMap<RunId, ReadonlySet<string>>;
   readonly feed: ReadonlyArray<ThreadFeedEntry>;
+  readonly compactionIndices: ReadonlyArray<number>;
   /** Grouping is empty before `row`: the rows before it produced `feed.slice(0, feedLength)`. */
   readonly restarts: ReadonlyArray<{ readonly row: number; readonly feedLength: number }>;
 }
@@ -2838,6 +2859,22 @@ export function buildThreadFeed(
           }),
   );
   const feed = prefix.length === 0 ? grouped : prefix.concat(grouped);
+  const previousIndices = previous?.compactionIndices ?? [];
+  let kept = previousIndices.length;
+  while (kept && previousIndices[kept - 1]! >= prefix.length) kept--;
+  const added: number[] = [];
+  for (const [index, entry] of grouped.entries()) {
+    if (affectsCompactionLabels(entry)) added.push(prefix.length + index);
+  }
+  const compactionIndices =
+    kept === previousIndices.length && !added.length
+      ? previousIndices
+      : previousIndices.slice(0, kept).concat(added);
+  const inputs =
+    previous && compactionIndices === previousIndices
+      ? compactionLabelInputs(previous.feed)
+      : compactionIndices.map((index) => feed[index]!);
+  compactionInputsByFeed.set(feed, inputs);
   if (cache) {
     cache.feedBuild =
       anchoredMessages.length > 0
@@ -2852,6 +2889,7 @@ export function buildThreadFeed(
             foldedAnswerRunIdByMessageId,
             delegatedChildrenByRun,
             feed,
+            compactionIndices,
             restarts,
           };
   }

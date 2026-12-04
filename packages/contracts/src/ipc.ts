@@ -1086,6 +1086,13 @@ export const DesktopMediaReadSchema = Schema.Struct({
 export type DesktopMediaRead = typeof DesktopMediaReadSchema.Type;
 
 /** `value` is the resolved locale from `prepare` and the transcript from `transcribe`. */
+export const DesktopMacTextCorrectionInputSchema = Schema.Struct({
+  complete: Schema.optional(Schema.Boolean),
+  text: Schema.String.check(Schema.isMaxLength(160)),
+  wordLength: Schema.Int.check(Schema.isBetween({ minimum: 2, maximum: 40 })),
+});
+export type DesktopMacTextCorrectionInput = typeof DesktopMacTextCorrectionInputSchema.Type;
+
 export const DesktopAppleSpeechResultSchema = Schema.Union([
   Schema.Struct({ ok: Schema.Literal(true), value: Schema.String }),
   Schema.Struct({
@@ -1240,6 +1247,7 @@ export interface DesktopBridge {
   };
   preview: DesktopPreviewBridge;
   /** On-device dictation through macOS 26 SpeechAnalyzer; absent in older desktop builds. */
+  correctSpelling?: (input: DesktopMacTextCorrectionInput) => Promise<string | null>;
   appleSpeech?: {
     supportedLocales: () => Promise<readonly string[]>;
     prepare: (locale: string) => Promise<DesktopAppleSpeechResult>;

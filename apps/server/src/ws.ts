@@ -964,6 +964,11 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
             }),
         ),
       );
+      // The tail subscribes before its own catch-up, including commits after this read.
+      if (input.afterSequence === highWater) {
+        return completionMarker.pipe(Stream.concat(eventStreamFrom(highWater)), withLiveDedupe);
+      }
+      if (input.afterSequence > highWater) return yield* snapshotThenLive();
       const prunedThrough = yield* applicationEvents.prunedThroughSequence.pipe(
         Effect.mapError(
           (cause) =>
@@ -974,11 +979,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
             }),
         ),
       );
-      // An idle thread's cursor sits at its own high-water: nothing was missed, so replay nothing.
-      if (
-        input.afterSequence > highWater ||
-        (input.afterSequence < highWater && input.afterSequence < prunedThrough)
-      ) {
+      if (input.afterSequence < prunedThrough) {
         return yield* snapshotThenLive();
       }
       const stats = yield* applicationEvents
@@ -2208,10 +2209,12 @@ export const layerWsRpc = (
           providerSessionManager.subscribePromptSuggestion(input.threadId),
         [WS_METHODS.providerPiBackground]: ({ threadId }) =>
           ProviderSessionManager.backgroundPiWork(threadId),
-        [WS_METHODS.workflowsSubscribe]: (_input) => workflows.watch,
+        [WS_METHODS.workflowsSubscribe]: (_input) => Workflows.wholeLists(workflows.watch),
         [WS_METHODS.workflowsCounts]: (_input) => workflows.counts,
         [WS_METHODS.workflowsGet]: (input) =>
           workflows.get(input.runId).pipe(Effect.mapError(toWorkflowRequestError)),
+        [WS_METHODS.workflowsAbout]: (input) =>
+          workflows.about(input).pipe(Effect.mapError(toWorkflowRequestError)),
         [WS_METHODS.workflowsAnswer]: (input) =>
           workflows
             .answer(input.runId, input.name, {

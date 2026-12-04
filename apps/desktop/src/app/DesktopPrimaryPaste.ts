@@ -1,6 +1,7 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -8,7 +9,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 export class DesktopPrimaryPaste extends Context.Service<
   DesktopPrimaryPaste,
   {
-    readonly enabled: boolean;
+    readonly enabled: boolean | Effect.Effect<boolean>;
   }
 >()("@t3tools/desktop/app/DesktopPrimaryPaste") {}
 
@@ -39,11 +40,16 @@ export const readGtkPrimaryPasteEnabled = Effect.gen(function* () {
   Effect.orElseSucceed(() => true),
 );
 
+export const resolveEnabled = (service: DesktopPrimaryPaste["Service"]) =>
+  typeof service.enabled === "boolean" ? Effect.succeed(service.enabled) : service.enabled;
+
 const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
-  // Resolved before any window exists so the first preload never sees a provisional value.
+  // Overlap GTK with backend startup; only the main renderer needs the result.
   const enabled =
-    platform === "darwin" || platform === "win32" ? true : yield* readGtkPrimaryPasteEnabled;
+    platform === "darwin" || platform === "win32"
+      ? true
+      : Fiber.join(yield* readGtkPrimaryPasteEnabled.pipe(Effect.forkScoped));
   return DesktopPrimaryPaste.of({ enabled });
 });
 

@@ -6,10 +6,10 @@ import { FetchHttpClient, HttpClient } from "effect/http";
 import { Atom } from "effect/reactivity";
 
 export const T3_UPSTREAM_REPOSITORY = "https://github.com/pingdotgg/t3code";
-// Last stable release fully incorporated, plus the exact upstream commit the fork is based on.
-export const PI_CODE_UPSTREAM_BASELINE = {
-  version: "v0.1.11",
-  commit: "0948100035d7710b3d5410fee975f8960c1824eb",
+// Last upstream release covered by L3’s review and port; the commit is the next review’s starting point.
+export const L3_UPSTREAM_BASELINE = {
+  version: "v0.1.13",
+  commit: "bc0f04da94f64b5e487c598761a43b4cf06b2ac9",
 };
 
 const checkUpstreamRelease = Effect.gen(function* () {
@@ -27,7 +27,7 @@ const checkUpstreamRelease = Effect.gen(function* () {
   ) {
     return undefined;
   }
-  return compareSemverVersions(release.tag_name, PI_CODE_UPSTREAM_BASELINE.version) > 0
+  return compareSemverVersions(release.tag_name, L3_UPSTREAM_BASELINE.version) > 0
     ? release.tag_name
     : null;
 }).pipe(
@@ -39,9 +39,9 @@ const checkUpstreamRelease = Effect.gen(function* () {
   Effect.orElseSucceed(() => undefined),
 );
 
-export const piCodeUpstreamReleaseAtom = Atom.make(
+export const l3UpstreamReleaseAtom = Atom.make(
   Stream.fromEffectSchedule(checkUpstreamRelease, Schedule.spaced("1 hour")).pipe(
     Stream.filter((release) => release !== undefined),
   ),
   { initialValue: null },
-).pipe(Atom.keepAlive, Atom.withLabel("pi-code:upstream-release"));
+).pipe(Atom.keepAlive, Atom.withLabel("l3:upstream-release"));

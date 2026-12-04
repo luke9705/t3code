@@ -24,6 +24,7 @@ import {
   AuthOrchestrationOperateScope,
   DEFAULT_MODEL,
   type EnvironmentId,
+  type MessageId,
   type ModelSelection,
   type PreviewAnnotationPayload,
   type ResponseContextRecord,
@@ -44,6 +45,7 @@ import {
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
+import { deriveProviderExtensionStatuses } from "@t3tools/client-runtime/state/thread-execution";
 import { createModelSelection } from "@t3tools/shared/model";
 import { type SetStateAction, useLayoutEffect, useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
@@ -91,7 +93,8 @@ import {
   responseContextReference,
 } from "../../lib/composerContextRecords";
 import { environmentServerConfigsAtom } from "../../state/server";
-import { threadEnvironment } from "../../state/threads";
+import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
+import { waitForAtomValue } from "../../state/waitForAtomValue";
 import { runMobileComposerTransition } from "./draftHeroTransition";
 import { useClientSettingsHydrated } from "../../hooks/useSettings";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -283,6 +286,44 @@ interface ComposerSendInput {
   }) => Promise<AtomCommandResult<void, unknown>>;
   /** Links a checked-out pull request to its thread; best effort, failures only logged. */
   readonly linkCheckoutPullRequest: (threadRef: ScopedThreadRef, url: string) => void;
+}
+
+async function confirmPiMode(
+  ref: ScopedThreadRef,
+  messageId: MessageId,
+  mode: "plan" | "build",
+): Promise<void> {
+  const atom = environmentThreadDetails.quietThreadAtom(ref);
+  let applied = false;
+  let refusal: string | undefined;
+  await waitForAtomValue({
+    registry: appAtomRegistry,
+    atom,
+    timeoutMs: 60_000,
+    predicate: (thread) => {
+      const projection = thread?.projection;
+      const run = projection?.runs.find((run) => run.userMessageId === messageId);
+      if (!projection || !run) return false;
+      const finishedWithoutSuccess = run.completedAt !== null && run.status !== "completed";
+      applied =
+        !finishedWithoutSuccess &&
+        run.providerThreadId !== null &&
+        run.providerThreadId === projection.thread.activeProviderThreadId &&
+        deriveProviderExtensionStatuses(projection).some(
+          ({ key, text }) => key === "plan-mode" && text === `${mode} mode`,
+        );
+      if (!applied) {
+        for (const { item } of projection.visibleTurnItems) {
+          if (item.runId !== run.id) continue;
+          if (item.type === "system_notice" && item.level === "error") refusal = item.message;
+          if (item.type === "error") refusal = item.failure.message;
+        }
+      }
+      // Command completion and Pi's mode status can arrive in separate updates.
+      return applied || refusal !== undefined || finishedWithoutSuccess;
+    },
+  });
+  if (!applied) throw new Error(refusal ?? m(msg("Could not switch Pi mode.")));
 }
 
 /**
@@ -1463,11 +1504,16 @@ export function useComposerSend(input: ComposerSendInput) {
             draftId === null ? null : useComposerDraftStore.getState().getDraftSession(draftId),
           )
         : null;
-      if (backgroundThreadRef) beginBackgroundDraftSubmissionByRef(backgroundThreadRef);
       // A Pi mode picked while no session was live goes first so the prompt starts under it.
       const leadingPiMode =
-        useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.piMode ?? null;
-      const startTurn = (withBootstrap: boolean) =>
+        ctxSelectedProvider === "pi"
+          ? (useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.piMode ?? null)
+          : null;
+      // The mode command can start a run, but the server does not own the draft until the prompt is sent.
+      const promotionHoldRef =
+        backgroundThreadRef ?? (leadingPiMode === null ? null : sentDraftThreadRef);
+      if (promotionHoldRef) beginBackgroundDraftSubmissionByRef(promotionHoldRef);
+      const startTurn = (applyBootstrap: boolean) =>
         startThreadTurn({
           environmentId,
           input: {
@@ -1488,19 +1534,20 @@ export function useComposerSend(input: ComposerSendInput) {
             runtimeMode,
             interactionMode: DEFAULT_INTERACTION_MODE,
             dispatchMode: turnDispatchMode,
-            ...(freshArm === undefined ? {} : { freshContext: true }),
-            ...(bootstrap && withBootstrap ? { bootstrap } : {}),
+            ...(freshArm !== undefined && applyBootstrap ? { freshContext: true } : {}),
+            ...(bootstrap && applyBootstrap ? { bootstrap } : {}),
             createdAt: messageCreatedAt,
           },
         });
       const startPromise = (async () => {
         if (leadingPiMode !== null) {
+          const modeMessageId = newMessageId();
           const modeResult = await startThreadTurn({
             environmentId,
             input: {
               threadId: threadIdForSend,
               message: {
-                messageId: newMessageId(),
+                messageId: modeMessageId,
                 role: "user",
                 text: leadingPiMode === "plan" ? "/plan on" : "/plan off",
                 attachments: [],
@@ -1508,14 +1555,28 @@ export function useComposerSend(input: ComposerSendInput) {
               modelSelection: ctxSelectedModelSelection,
               runtimeMode,
               interactionMode: DEFAULT_INTERACTION_MODE,
+              dispatchMode: "start",
               ...(bootstrap ? { bootstrap } : {}),
+              ...(freshArm !== undefined && !bootstrap ? { freshContext: true } : {}),
             },
           });
-          // The prompt must still go out; a failed mode turn falls back to the plain send.
-          if (modeResult._tag === "Success") {
-            useComposerDraftStore.getState().setPiMode(composerDraftTarget, null);
-            return startTurn(false);
-          }
+          if (modeResult._tag === "Failure") return modeResult;
+          // The dispatch reply only acknowledges queueing, not that Pi applied the mode.
+          const modeApplied = await settlePromise(async () => {
+            await confirmPiMode(
+              scopeThreadRef(environmentId, threadIdForSend),
+              modeMessageId,
+              leadingPiMode,
+            );
+            if (
+              useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.piMode !==
+              leadingPiMode
+            ) {
+              throw new Error(m(msg("Could not switch Pi mode.")));
+            }
+          });
+          if (modeApplied._tag === "Failure") return modeApplied;
+          return startTurn(false);
         }
         return startTurn(true);
       })();
@@ -1547,6 +1608,13 @@ export function useComposerSend(input: ComposerSendInput) {
         failure = startResult;
       } else {
         turnStartSucceeded = true;
+        const draftStore = useComposerDraftStore.getState();
+        if (
+          leadingPiMode !== null &&
+          draftStore.getComposerDraft(composerDraftTarget)?.piMode === leadingPiMode
+        ) {
+          draftStore.setPiMode(composerDraftTarget, null);
+        }
         if (checkoutPullRequestUrl) {
           linkCheckoutPullRequest(
             scopeThreadRef(environmentId, threadIdForSend),
@@ -1736,14 +1804,11 @@ export function useComposerSend(input: ComposerSendInput) {
   // No load-balancing refresh: it bails once the draft is no longer displayed, which is the
   // only time a detached send runs, so the draft keeps the environment it was dictated for.
   const captureDetachedSend = useStableCallback(() => onSend);
-  const setThreadPiMode = useOrchestrationCommand(threadEnvironment.setPiMode, {
-    reportFailure: false,
-  });
-  // /plan is a Pi extension command: Pi applies it on receipt, so the mode switches even mid-turn.
+  // Give /plan a turn so native refusal notices and the final mode belong to this request.
   const sendPiModeCommand = async (text: "/plan on" | "/plan off", sessionLive: boolean) => {
     if (!activeThread || !activeProject) return;
     const context = composerRef.current?.getSendContext();
-    if (context?.selectedProvider !== "pi" || !context.providerAvailable) return;
+    if (context?.selectedProvider !== "pi") return;
     setThreadError(activeThread.id, null);
     // Without a live Pi session there is nothing to apply the command to yet (a draft has no
     // server projection at all): keep the choice here and send it ahead of the next prompt.
@@ -1753,16 +1818,54 @@ export function useComposerSend(input: ComposerSendInput) {
         .setPiMode(composerDraftTarget, text === "/plan on" ? "plan" : "build");
       return;
     }
-    const result = await setThreadPiMode({
-      environmentId,
-      input: { threadId: activeThread.id, piMode: text === "/plan on" ? "plan" : "build" },
-    });
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+    if (phase === "running" || phase === "connecting") {
       setThreadError(
         activeThread.id,
-        thrownErrorMessage(squashAtomCommandFailure(result), m) ??
-          m(msg("Could not switch Pi mode.")),
+        m(msg("Wait for the current turn to finish before switching Pi mode.")),
       );
+      return;
+    }
+    if (!context.providerAvailable) {
+      setThreadError(
+        activeThread.id,
+        m(msg("This provider is not available on this environment.")),
+      );
+      return;
+    }
+    if (sendInFlightRef.current) return;
+    sendInFlightRef.current = true;
+    try {
+      const messageId = newMessageId();
+      const result = await startThreadTurn({
+        environmentId,
+        input: {
+          threadId: activeThread.id,
+          message: { messageId, role: "user", text, attachments: [] },
+          modelSelection: context.selectedModelSelection,
+          runtimeMode,
+          interactionMode: DEFAULT_INTERACTION_MODE,
+          dispatchMode: "start",
+        },
+      });
+      const confirmed =
+        result._tag === "Failure"
+          ? result
+          : await settlePromise(() =>
+              confirmPiMode(
+                scopeThreadRef(environmentId, activeThread.id),
+                messageId,
+                text === "/plan on" ? "plan" : "build",
+              ),
+            );
+      if (confirmed._tag === "Failure" && !isAtomCommandInterrupted(confirmed)) {
+        setThreadError(
+          activeThread.id,
+          thrownErrorMessage(squashAtomCommandFailure(confirmed), m) ??
+            m(msg("Could not switch Pi mode.")),
+        );
+      }
+    } finally {
+      sendInFlightRef.current = false;
     }
   };
 

@@ -329,6 +329,7 @@ export function shouldShowThreadJumpHintsForModifiers(
   }
 
   const platform = resolvePlatform(options);
+  if (modifiers.metaKey && isMacPlatform(platform)) return false;
 
   for (const command of THREAD_JUMP_KEYBINDING_COMMANDS) {
     const shortcut = findEffectiveShortcutForCommand(keybindings, command, options);

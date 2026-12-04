@@ -93,6 +93,8 @@ export const makeThreadLiveEventCoalescer = Effect.fn(
   const pendingUpdates = new Set<RetainedLiveItem<ThreadLiveEvent>>();
   const latestUpdates = new Map<string, RetainedLiveItem<ThreadLiveEvent>>();
   const pendingKeys = new Map<ThreadLiveEvent["event"]["type"], string>();
+  // Track only the current entity per family, not the subscription's entire history.
+  const visibleTextKeys = new Map<ThreadLiveEvent["event"]["type"], string>();
   let windowGeneration = 0;
   let windowFiber: Fiber.Fiber<void, never> | null = null;
   let closed = false;
@@ -160,6 +162,20 @@ export const makeThreadLiveEventCoalescer = Effect.fn(
                 ),
                 Effect.uninterruptible,
               );
+              const event = input.event;
+              const hasText =
+                event.type === "message.updated"
+                  ? event.payload.text.length > 0
+                  : event.type === "turn-item.updated" &&
+                    event.payload.type === "assistant_message" &&
+                    event.payload.text.length > 0;
+              if (hasText && visibleTextKeys.get(event.type) !== key) {
+                visibleTextKeys.set(event.type, key);
+                yield* cancelWindow();
+                windowGeneration += 1;
+                yield* flushPending();
+                return;
+              }
               if (startsWindow) {
                 const generation = ++windowGeneration;
                 windowFiber = yield* Effect.forkIn(flushWindow(generation), coalescerScope);

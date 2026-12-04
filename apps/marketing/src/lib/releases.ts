@@ -36,23 +36,32 @@ async function fetchStable(): Promise<Release> {
 }
 
 async function fetchNightly(): Promise<Release> {
-  const list = await fetchJson<Release[]>(LIST_API_URL);
-  const nightly = Array.isArray(list)
-    ? list.find((release) => release.tag_name?.includes("-nightly."))
-    : undefined;
-  if (!nightly) throw new Error("No nightly release in the latest page");
-  return nightly;
+  for (let page = 1; ; page++) {
+    const list = await fetchJson<Release[]>(`${LIST_API_URL}&page=${page}`);
+    const nightly = list.find((release) => release.tag_name?.includes("-nightly."));
+    if (nightly) return nightly;
+    if (list.length < 10) throw new Error("No nightly release found");
+  }
 }
 
 export async function fetchLatestRelease(channel: ReleaseChannel = "stable"): Promise<Release> {
   const key = cacheKey(channel);
-  const cached = sessionStorage.getItem(key);
-  if (cached) return JSON.parse(cached);
+  try {
+    const cached = sessionStorage.getItem(key);
+    const release = cached && JSON.parse(cached);
+    if (Array.isArray(release?.assets) && typeof release.tag_name === "string") return release;
+  } catch {
+    // Storage may be disabled or contain a partial response.
+  }
 
   const data = channel === "nightly" ? await fetchNightly() : await fetchStable();
 
   if (data?.assets) {
-    sessionStorage.setItem(key, JSON.stringify(data));
+    try {
+      sessionStorage.setItem(key, JSON.stringify(data));
+    } catch {
+      // A storage quota or privacy setting must not hide a successful download lookup.
+    }
   }
 
   return data;

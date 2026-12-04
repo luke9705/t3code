@@ -36,29 +36,20 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 import type { ThreadNowItem } from "./ThreadNow";
 
-export function extensionStatusBannerItem(
-  statuses: NonNullable<OrchestrationV2ProviderSession["extensionStatuses"]>,
-): ComposerBannerStackItem | null {
+export function ExtensionStatusLine({
+  statuses,
+}: {
+  statuses: NonNullable<OrchestrationV2ProviderSession["extensionStatuses"]>;
+}) {
   if (statuses.length === 0) return null;
-  return {
-    id: "pi-extension-status",
-    variant: "default",
-    icon: <span>▸</span>,
-    title: (
-      <output>
-        {statuses.map(({ key, text }, index) => (
-          <Fragment key={key}>
-            {index > 0 ? " · " : null}
-            {key === "background-shortcut" ? (
-              <span className="text-muted-foreground">{text}</span>
-            ) : (
-              text
-            )}
-          </Fragment>
-        ))}
-      </output>
-    ),
-  };
+  return (
+    <output className="min-w-0 truncate text-xs text-muted-foreground">
+      <span aria-hidden="true" className="text-muted-foreground/70">
+        ·{" "}
+      </span>
+      {statuses.map(({ text }) => text).join(" · ")}
+    </output>
+  );
 }
 
 /** Subagents and side chats waiting on the user, unless the parent is itself waiting on them. */

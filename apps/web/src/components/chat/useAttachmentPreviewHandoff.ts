@@ -1,4 +1,4 @@
-import { type EnvironmentId, type MessageId, type ThreadId } from "@t3tools/contracts";
+import { type EnvironmentId, type MessageId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { type Dispatch, type SetStateAction, useEffect } from "react";
 import { selectHandoffImageResources } from "../../session-logic";
@@ -13,7 +13,7 @@ import {
 
 interface AttachmentPreviewHandoffInput {
   readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
+  readonly threadKey: string;
   readonly serverVisibleTurnItems: ReturnType<typeof useQuietThreadVisibleTurnItems>;
   /** Blob previews of acknowledged messages, by message id; they stand in for the server's copy. */
   readonly handoff: OptimisticUserMessages["handoff"];
@@ -29,7 +29,7 @@ interface AttachmentPreviewHandoffInput {
 export function useAttachmentPreviewHandoff(input: AttachmentPreviewHandoffInput) {
   const {
     environmentId,
-    threadId,
+    threadKey,
     serverVisibleTurnItems,
     blobPreviews,
     setOptimisticUserMessages,
@@ -38,7 +38,7 @@ export function useAttachmentPreviewHandoff(input: AttachmentPreviewHandoffInput
 
   // Blob URLs are a browser resource owned per thread; leaving the thread or the view ends them.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- revokes the thread's blob preview URLs when the thread changes or the view unmounts
-  useEffect(() => () => blobPreviews.revokeThread(threadId), [blobPreviews, threadId]);
+  useEffect(() => () => blobPreviews.revokeThread(threadKey), [blobPreviews, threadKey]);
 
   const serverAttachmentResources = selectHandoffImageResources(
     Object.keys(handoffByMessageId).length === 0
@@ -87,7 +87,7 @@ export function useAttachmentPreviewHandoff(input: AttachmentPreviewHandoffInput
   if (loadedHandoffMessageIds.length > 0) {
     setOptimisticUserMessages((state) =>
       loadedHandoffMessageIds.reduce(
-        (next, messageId) => dropOptimisticHandoff(next, threadId, messageId),
+        (next, messageId) => dropOptimisticHandoff(next, threadKey, messageId),
         state,
       ),
     );

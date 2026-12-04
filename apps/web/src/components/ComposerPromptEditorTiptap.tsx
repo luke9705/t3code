@@ -133,6 +133,7 @@ import { AssistantCitationChip } from "./chat/AssistantCitationChip";
 import { ModelMentionChip, modelMentionKey, modelMentionKeysAtom } from "./chat/ModelMentionChip";
 import { getTimelinePageScrollKey } from "./chat/pageScrollController";
 import { ContextChip } from "./ContextChip";
+import { ComposerSpellingAutocorrection } from "./ComposerSpellingAutocorrection";
 import {
   ComposerContextActionsContext,
   ComposerContextReferenceChip,
@@ -1164,9 +1165,22 @@ function ComposerPromptEditorTiptapInner(
     "aria-placeholder": placeholder,
   };
 
+  const correctSpelling =
+    literalText || typeof window === "undefined"
+      ? undefined
+      : window.desktopBridge?.correctSpelling;
+  const composerExtensions = richText ? RICH_TEXT_EXTENSIONS : PLAIN_TEXT_EXTENSIONS;
   const editor = useEditor(
     {
-      extensions: richText ? RICH_TEXT_EXTENSIONS : PLAIN_TEXT_EXTENSIONS,
+      extensions: correctSpelling
+        ? [
+            ...composerExtensions,
+            ComposerSpellingAutocorrection.configure({
+              correct: correctSpelling,
+              plainText: !richText,
+            }),
+          ]
+        : composerExtensions,
       content: buildDocJson(value, (name) => composerSkillMeta(skills, name), {
         styling: richText,
         literalText,

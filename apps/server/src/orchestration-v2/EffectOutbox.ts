@@ -257,9 +257,11 @@ export interface EffectOutboxV2Shape {
   readonly claimNext: (input: {
     readonly workerId: string;
     readonly excludeRestartContinuations?: boolean;
+    readonly maxRunningSlowEffects?: number;
     readonly maxRunningTitleGenerations?: number;
   }) => Effect.Effect<Option.Option<OrchestrationEffectV2>, EffectOutboxError>;
   readonly nextClaimableAt: (input?: {
+    readonly maxRunningSlowEffects?: number;
     readonly maxRunningTitleGenerations?: number;
   }) => Effect.Effect<Option.Option<DateTime.Utc>, EffectOutboxError>;
   readonly succeed: (input: {
@@ -346,13 +348,19 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         available,
         Array.from({ length: Math.min(64, Math.max(0, Math.floor(count))) }, () => undefined),
       ).pipe(Effect.asVoid);
-    // Retry backoff must block later effects so turns cannot race a pending rollback.
+    // Keep thread effects in order, except a Pi mode command can be awaiting its own dialog answer.
     const claimableCandidatePredicate = (
       availableBefore?: string,
       excludeRestartContinuations = false,
       maxRunningTitleGenerations?: number,
-    ) =>
-      sql`
+      maxRunningSlowEffects?: number,
+    ) => {
+      const limit = maxRunningSlowEffects ?? maxRunningTitleGenerations;
+      const slowTypes =
+        maxRunningSlowEffects === undefined
+          ? sql`('thread-title.generate')`
+          : sql`('thread-title.generate', 'provider-session.apply-model-selection', 'provider-session.apply-pi-mode', 'provider-session.apply-thread-title')`;
+      return sql`
         ${
           availableBefore === undefined
             ? sql`1 = 1`
@@ -363,6 +371,20 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           SELECT 1
           FROM orchestration_v2_effect_outbox AS active
           WHERE active.thread_id = candidate.thread_id
+            AND NOT (
+              candidate.effect_type = 'runtime-request.respond'
+              AND (active.effect_type = 'provider-session.apply-pi-mode' OR active.status = 'pending')
+              AND active.effect_type != 'runtime-request.respond'
+              AND EXISTS (
+                SELECT 1
+                FROM orchestration_v2_effect_outbox AS mode
+                WHERE mode.thread_id = candidate.thread_id
+                  AND mode.status = 'running'
+                  AND mode.effect_type = 'provider-session.apply-pi-mode'
+                  AND json_extract(mode.payload_json, '$.providerSessionId') =
+                    json_extract(candidate.payload_json, '$.providerSessionId')
+              )
+            )
             AND (
               active.status = 'running'
               OR (
@@ -388,19 +410,20 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             )
         )
         AND ${
-          maxRunningTitleGenerations === undefined
+          limit === undefined
             ? sql`1 = 1`
             : sql`(
-                candidate.effect_type != 'thread-title.generate'
+                candidate.effect_type NOT IN ${slowTypes}
                 OR (
                   SELECT COUNT(*)
                   FROM orchestration_v2_effect_outbox AS running_title
                   WHERE running_title.status = 'running'
-                    AND running_title.effect_type = 'thread-title.generate'
-                ) < ${maxRunningTitleGenerations}
+                    AND running_title.effect_type IN ${slowTypes}
+                ) < ${limit}
               )`
         }
       `;
+    };
 
     const cancellationSignal = (effectId: string) => {
       const existing = cancellationSignals.get(effectId);
@@ -588,7 +611,12 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       ),
       // The worker polls for the next effect even when there is no work to claim.
       claimNext: Effect.fnUntraced(
-        function* ({ workerId, excludeRestartContinuations = false, maxRunningTitleGenerations }) {
+        function* ({
+          workerId,
+          excludeRestartContinuations = false,
+          maxRunningTitleGenerations,
+          maxRunningSlowEffects,
+        }) {
           const now = yield* DateTime.now;
           const nowIso = DateTime.formatIso(now);
           // Idle claims return empty; tracing their full SQL on every poll overwhelms useful traces.
@@ -607,6 +635,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                 nowIso,
                 excludeRestartContinuations,
                 maxRunningTitleGenerations,
+                maxRunningSlowEffects,
               )}
                 AND ${excludeRestartContinuations ? sql`candidate.effect_type != 'provider-runtime.continue'` : sql`1 = 1`}
               ORDER BY candidate.available_at ASC, candidate.created_at ASC, candidate.effect_id ASC
@@ -643,11 +672,12 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       nextClaimableAt: Effect.fnUntraced(
         function* ({
           maxRunningTitleGenerations,
-        }: { readonly maxRunningTitleGenerations?: number } = {}) {
+          maxRunningSlowEffects,
+        }: NonNullable<Parameters<EffectOutboxV2Shape["nextClaimableAt"]>[0]> = {}) {
           const rows = yield* sql<{ readonly available_at: string | null }>`
             SELECT MIN(candidate.available_at) AS available_at
             FROM orchestration_v2_effect_outbox AS candidate
-            WHERE ${claimableCandidatePredicate(undefined, false, maxRunningTitleGenerations)}
+            WHERE ${claimableCandidatePredicate(undefined, false, maxRunningTitleGenerations, maxRunningSlowEffects)}
           `.pipe(NodeSqliteClient.readOnly, Effect.withTracerEnabled(false));
           const availableAt = rows[0]?.available_at;
           if (availableAt === undefined || availableAt === null) return Option.none();

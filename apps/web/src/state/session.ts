@@ -112,6 +112,11 @@ export function readPreparedConnection(environmentId: EnvironmentId) {
   );
 }
 
+/** The client session on this environment, if connected. */
+export function useEnvironmentSessionId(environmentId: EnvironmentId | null): string | null {
+  return useEnvironmentSessionState(environmentId).data?.sessionId ?? null;
+}
+
 /** data survives SWR revalidation; isPending applies only before first resolve. */
 export function useEnvironmentSessionState(environmentId: EnvironmentId | null) {
   const result = useAtomValue(

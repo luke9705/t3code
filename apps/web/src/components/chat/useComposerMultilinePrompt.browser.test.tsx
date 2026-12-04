@@ -4,7 +4,7 @@ import { render } from "../../../test/render";
 import { useComposerMultilinePrompt } from "./useComposerMultilinePrompt";
 
 function Composer({ text }: { readonly text: string }) {
-  const [multiline, observeBody] = useComposerMultilinePrompt();
+  const [multiline, observeBody] = useComposerMultilinePrompt(true);
   return (
     <div ref={observeBody} style={{ width: 200, lineHeight: "20px" }}>
       <div data-testid="composer-editor" contentEditable suppressContentEditableWarning>

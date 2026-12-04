@@ -400,7 +400,7 @@ import { ThreadVisitWatermark } from "./chat/ThreadVisitWatermark";
 import { ChatTerminalDrawers } from "./chat/ChatTerminalDrawers";
 import { ChatRightPanel } from "./chat/ChatRightPanel";
 import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
-import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
+import { branchMismatchBannerItem, ExtensionStatusLine } from "./chat/ThreadActivityBanners";
 import { ThreadNow } from "./chat/ThreadNow";
 import { threadRuntimeIsActive, type ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { useDelayedStatus } from "../hooks/useDelayedStatus";
@@ -705,12 +705,12 @@ export default function ChatView(props: ChatViewProps) {
   const [isWorkspaceFileDragActive, setIsWorkspaceFileDragActive] = useState(false);
   const [optimisticBlobPreviews] = useState(createOptimisticBlobPreviews);
   const [heldOptimisticUserMessages, setHeldOptimisticUserMessages] = useState(() =>
-    emptyOptimisticUserMessages(threadId),
+    emptyOptimisticUserMessages(routeThreadKey),
   );
   // Acknowledged messages leave the timeline in the same render the server's copy enters it.
   const optimisticState = reconcileOptimisticUserMessages(
     heldOptimisticUserMessages,
-    threadId,
+    routeThreadKey,
     serverAcknowledgedUserMessageIds,
   );
   if (optimisticState !== heldOptimisticUserMessages) {
@@ -721,7 +721,7 @@ export default function ChatView(props: ChatViewProps) {
   const optimisticUserMessages = optimisticState.messages;
   const setOptimisticUserMessages = (action: SetStateAction<ChatMessage[]>) =>
     setHeldOptimisticUserMessages((state) =>
-      applyOptimisticUserMessagesAction(state, threadId, action),
+      applyOptimisticUserMessagesAction(state, routeThreadKey, action),
     );
   // Draft ids survive promotion and expire on navigation, keeping the pending resend scoped correctly.
   const [workLocallyResendDraftId, setWorkLocallyResendDraftId] = useState<DraftId | null>(null);
@@ -1639,7 +1639,7 @@ export default function ChatView(props: ChatViewProps) {
   const openFileAttachmentStable = useStableCallback(openFileAttachment);
   const { timelineAttachmentUrlById } = useAttachmentPreviewHandoff({
     environmentId,
-    threadId,
+    threadKey: routeThreadKey,
     serverVisibleTurnItems,
     handoff: optimisticState.handoff,
     blobPreviews: optimisticBlobPreviews,
@@ -2639,14 +2639,14 @@ export default function ChatView(props: ChatViewProps) {
     !activeProject ||
     !isServerThread ||
     !manualCompactionProviderAvailable ||
-    isWorking ||
     isRevertingCheckpoint ||
     threadDetailLoading ||
     isPreparingWorktree ||
     activeEnvironmentUnavailable ||
     pendingApprovals.length > 0 ||
     pendingUserInputs.length > 0;
-  const compactDisabled = compactThreadUnavailable;
+  // A typed /compact queues behind a running turn; immediate compaction still waits for idle.
+  const compactDisabled = compactThreadUnavailable || isWorking;
   const freshSessionAvailable =
     activeMessageCount > 0 && serverConfig?.environment.capabilities.freshContext === true;
   const freshSessionArmed = useFreshSessionArmed(routeThreadKey);
@@ -2784,18 +2784,43 @@ export default function ChatView(props: ChatViewProps) {
     (isLocalDraftThread || (isServerThread && serverProjection !== null))
       ? activeProviderStatus?.workspaceSnapshots?.find(({ cwd }) => cwd === gitCwd)?.initialPiMode
       : undefined;
+  // A live Pi RPC session already streams plan-mode and lean-jobs. Only poll the transcript
+  // and external job feed until that status arrives, or for sessions running outside L3.
   const nativePiStatus = useNativePiStatus(
-    selectedProvider === "pi" && activeProviderThread?.driver === "pi" ? routeThreadRef : null,
+    selectedProvider === "pi" && activeProviderThread?.driver === "pi" && livePiMode === undefined
+      ? routeThreadRef
+      : null,
     activeProviderThread?.nativeThreadRef?.nativeId,
   );
-  // The RPC status arrives once Pi boots; the session's last recorded mode stands in until then.
   const nativePiMode =
     nativePiStatus?.mode === "build" || nativePiStatus?.mode === "plan"
       ? nativePiStatus.mode
       : undefined;
-  // A choice made before Pi is up is sent ahead of the next prompt; a live status wins over it.
-  const piMode = livePiMode ?? nativePiMode ?? composerDraftPiMode ?? initialPiMode;
-  const piSessionLive = livePiMode !== undefined || nativePiMode !== undefined;
+  // A pending choice is shown immediately; a native session snapshot is not a live RPC status.
+  const piMode =
+    selectedProvider === "pi"
+      ? (composerDraftPiMode ?? livePiMode ?? nativePiMode ?? initialPiMode ?? "build")
+      : undefined;
+  const piSessionLive = livePiMode !== undefined && composerDraftPiMode === null;
+  const visibleExtensionStatuses = extensionStatuses.filter(
+    (status) =>
+      status.key !== PI_FOOTER_METRICS_STATUS &&
+      status.key !== PI_CONTEXT_COMPOSITION_STATUS &&
+      status.key !== "plan-mode" &&
+      status.key !== "background-shortcut" &&
+      status !== piGoalStatus &&
+      status !== piTrackingStatus,
+  );
+  if (nativePiStatus && (nativePiStatus.shells > 0 || nativePiStatus.subagents > 0)) {
+    const { shells, subagents } = nativePiStatus;
+    const text = [
+      shells ? `${shells} shell${shells === 1 ? "" : "s"}` : "",
+      subagents ? `${subagents} subagent${subagents === 1 ? "" : "s"}` : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    if (text) visibleExtensionStatuses.push({ key: "lean-jobs", text });
+  }
   const composerBannerItems = (() => {
     const fallbackSelection = draftFallback?.selection;
     const defaultSelection =
@@ -2846,26 +2871,6 @@ export default function ChatView(props: ChatViewProps) {
           ]
         : [];
     const limitRecoveryItems = limitRecoveryBanner === null ? [] : [limitRecoveryBanner];
-    const visibleStatuses = extensionStatuses.filter(
-      (status) =>
-        status.key !== PI_FOOTER_METRICS_STATUS &&
-        status.key !== PI_CONTEXT_COMPOSITION_STATUS &&
-        status.key !== "plan-mode" &&
-        status !== piGoalStatus &&
-        status !== piTrackingStatus,
-    );
-    if (nativePiStatus && (nativePiStatus.shells > 0 || nativePiStatus.subagents > 0)) {
-      const { shells, subagents } = nativePiStatus;
-      const text = [
-        shells ? `${shells} shell${shells === 1 ? "" : "s"}` : "",
-        subagents ? `${subagents} subagent${subagents === 1 ? "" : "s"}` : "",
-      ]
-        .filter(Boolean)
-        .join(" · ");
-      if (text) visibleStatuses.push({ key: "lean-jobs", text });
-    }
-    const extensionStatusBanner = extensionStatusBannerItem(visibleStatuses);
-    const extensionStatusItems = extensionStatusBanner === null ? [] : [extensionStatusBanner];
     const usageLimitsItems = usageLimitsBanner === null ? [] : [usageLimitsBanner];
     const projectCloneItems = projectCloneBannerItem === null ? [] : [projectCloneBannerItem];
     // An approval's feedback goes to that approval; the armed session waits for the next message.
@@ -2885,7 +2890,6 @@ export default function ChatView(props: ChatViewProps) {
       return [
         ...fallbackItems,
         ...limitRecoveryItems,
-        ...extensionStatusItems,
         ...usageLimitsItems,
         ...projectCloneItems,
         ...freshSessionItems,
@@ -2896,7 +2900,6 @@ export default function ChatView(props: ChatViewProps) {
     return [
       ...fallbackItems,
       ...limitRecoveryItems,
-      ...extensionStatusItems,
       ...usageLimitsItems,
       ...projectCloneItems,
       ...freshSessionItems,
@@ -3229,8 +3232,8 @@ export default function ChatView(props: ChatViewProps) {
     setSetupQueueSendThreadKey,
     setOptimisticUserMessages,
     optimisticBlobPreviews: {
-      track: (message) => optimisticBlobPreviews.track(threadId, message),
-      release: (message) => optimisticBlobPreviews.release(threadId, message),
+      track: (message) => optimisticBlobPreviews.track(routeThreadKey, message),
+      release: (message) => optimisticBlobPreviews.release(routeThreadKey, message),
     },
     setThreadError,
     setKeepFullHistory,
@@ -3646,6 +3649,7 @@ export default function ChatView(props: ChatViewProps) {
               enabled: threadFindEnabled,
             }}
             store={chatCanvasStore}
+            rightPanelOpen={rightPanelOpen}
             threadRef={activeThreadRef}
             preview={canvasPreview}
             detailsCardTopInset={isThreadFindActive ? THREAD_FIND_BAR_RESERVED_HEIGHT : 0}
@@ -3701,6 +3705,7 @@ export default function ChatView(props: ChatViewProps) {
                     : {})}
                   isWorking={timelineIsWorking}
                   hidePiModeCommands={selectedProvider === "pi"}
+                  showBackgroundPiShortcut={canBackgroundPiWork}
                   runlessWorkActive={runlessWorkStartedAt !== null}
                   isCompacting={isCompacting}
                   awaitingUser={
@@ -3995,6 +4000,12 @@ export default function ChatView(props: ChatViewProps) {
                                 onHeldRequestIdsChange={onHeldRequestIdsChange}
                                 pendingUserInputs={pendingUserInputs}
                                 {...(piMode === undefined ? {} : { piMode })}
+                                piExtensionStatus={
+                                  isDraftHeroState ||
+                                  visibleExtensionStatuses.length === 0 ? null : (
+                                    <ExtensionStatusLine statuses={visibleExtensionStatuses} />
+                                  )
+                                }
                                 piGoalState={
                                   piGoalStatus === undefined
                                     ? null
@@ -4011,7 +4022,6 @@ export default function ChatView(props: ChatViewProps) {
                                 }
                                 {...(canOperateThread &&
                                 selectedProvider === "pi" &&
-                                (activeProviderThread == null || piMode !== undefined) &&
                                 !activePendingApproval &&
                                 !activePendingUserInput &&
                                 activeThread &&
@@ -4422,8 +4432,11 @@ function useNativePiStatus(thread: ScopedThreadRef | null, sessionFile: string |
     if (!environmentId || !threadId || key === null) return;
     let disposed = false;
     let busy = false;
+    // Quiet window after refocusing: let the next interval tick refresh instead of an RPC landing on the focus switch.
+    let visibleAt = -Infinity;
     const poll = async () => {
       if (busy || disposed || document.visibilityState !== "visible") return;
+      if (performance.now() - visibleAt < 250) return;
       busy = true;
       try {
         const result = await read({ environmentId, input: { threadId } });
@@ -4447,11 +4460,15 @@ function useNativePiStatus(thread: ScopedThreadRef | null, sessionFile: string |
     };
     void poll();
     const timer = window.setInterval(() => void poll(), 2_000);
-    document.addEventListener("visibilitychange", poll);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") visibleAt = performance.now();
+      void poll();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       disposed = true;
       window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", poll);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- read is a stable callback
   }, [environmentId, threadId, key, read]);

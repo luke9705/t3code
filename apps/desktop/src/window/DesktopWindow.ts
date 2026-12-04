@@ -17,6 +17,8 @@ import * as DesktopAssets from "../app/DesktopAssets.ts";
 import * as DesktopClerk from "../app/DesktopClerk.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopPrimaryPaste from "../app/DesktopPrimaryPaste.ts";
+import * as DesktopLegacyLocalStorage from "../app/DesktopLegacyLocalStorage.ts";
+import { SYSTEM_LOCALE_PREFIX, IMPORT_LEGACY_STORAGE } from "./PreloadArguments.ts";
 import { makeComponentLogger } from "../app/DesktopObservability.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
@@ -381,8 +383,29 @@ function bindFirstRevealTrigger(
   }
 }
 
+const PreloadArguments = Context.Reference<Effect.Effect<string[]>>(
+  "@t3tools/desktop/window/PreloadArguments",
+  {
+    defaultValue: () => Effect.succeed([]),
+  },
+);
+
+export const layerPreloadArguments = Layer.effect(
+  PreloadArguments,
+  Effect.gen(function* () {
+    const legacy = yield* DesktopLegacyLocalStorage.DesktopLegacyLocalStorage;
+    const app = yield* ElectronApp.ElectronApp;
+    return Effect.gen(function* () {
+      const args = [`${SYSTEM_LOCALE_PREFIX}${yield* app.systemLocale}`];
+      if (yield* legacy.pending) args.push(IMPORT_LEGACY_STORAGE);
+      return args;
+    });
+  }),
+);
+
 /** @public */
 export const make = Effect.gen(function* () {
+  const preloadArguments = yield* PreloadArguments;
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const desktopState = yield* DesktopState.DesktopState;
   const assets = yield* DesktopAssets.DesktopAssets;
@@ -478,6 +501,9 @@ export const make = Effect.gen(function* () {
       yield* logWindowWarning("saved main window bounds could not be restored; using defaults");
     }
     if (yield* Ref.get(desktopState.quitting)) return Option.none();
+    const additionalArguments = yield* preloadArguments;
+    const primaryPasteEnabled = yield* DesktopPrimaryPaste.resolveEnabled(primaryPaste);
+    if (yield* Ref.get(desktopState.quitting)) return Option.none();
     const window = yield* electronWindow.create({
       ...initialBounds,
       minWidth: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.width,
@@ -491,6 +517,9 @@ export const make = Effect.gen(function* () {
       ...getWindowTitleBarOptions(shouldUseDarkColors, environment.platform),
       webPreferences: {
         preload: environment.preloadPath,
+        additionalArguments: primaryPasteEnabled
+          ? additionalArguments
+          : [...additionalArguments, PRIMARY_PASTE_DISABLED_ARGUMENT],
         // Hidden-renderer throttling stalls first paint; re-enable it after the first reveal.
         backgroundThrottling: false,
         contextIsolation: true,
@@ -641,7 +670,7 @@ export const make = Effect.gen(function* () {
           PASSKEY_BRIDGE_ARGUMENT,
         ];
       }
-      if (!primaryPaste.enabled) {
+      if (!primaryPasteEnabled) {
         webPreferences.additionalArguments = [
           ...(webPreferences.additionalArguments ?? []),
           PRIMARY_PASTE_DISABLED_ARGUMENT,

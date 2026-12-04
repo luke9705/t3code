@@ -18,10 +18,10 @@ import { m } from "~/i18n/messages";
 import { readProjects } from "~/state/entities";
 import { useEnvironment, useEnvironmentProviders } from "~/state/environments";
 import {
-  PI_CODE_UPSTREAM_BASELINE,
+  L3_UPSTREAM_BASELINE,
   T3_UPSTREAM_REPOSITORY,
-  piCodeUpstreamReleaseAtom,
-} from "~/state/piCodeUpstreamRelease";
+  l3UpstreamReleaseAtom,
+} from "~/state/l3UpstreamRelease";
 import { localEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "~/state/server";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
@@ -104,18 +104,18 @@ function useSidebarPiCliUpdate() {
 
 function upstreamReviewPrompt(version: string): string {
   // oxlint-disable-next-line t3code/no-untranslated-copy -- editable agent prompt, not UI copy
-  return `Review upstream T3 Code ${version} (${T3_UPSTREAM_REPOSITORY}/releases/tag/${version}) for potential improvements to Pi Code.
+  return `Review upstream T3 Code ${version} (${T3_UPSTREAM_REPOSITORY}/releases/tag/${version}) for potential improvements to L3.
 
-Compare the upstream release notes and relevant Git changes since Pi Code’s registered upstream base (${PI_CODE_UPSTREAM_BASELINE.version}; commit ${PI_CODE_UPSTREAM_BASELINE.commit}). Check the current Pi Code fork (luke9705/t3code, branch pi-code) before assuming a change is missing. If the checkout is not in the current workspace, look for it at ~/t3code.
+Compare the upstream release notes and relevant Git changes since L3’s last reviewed upstream release (${L3_UPSTREAM_BASELINE.version}; commit ${L3_UPSTREAM_BASELINE.commit}). Check the current L3 fork (luke9705/t3code, branch pi-code) before assuming a change is missing. If the checkout is not in the current workspace, look for it at ~/t3code.
 
-Give me a TL;DR of the user-visible features, workflow improvements, and important fixes that are not already present. Group related changes into a short numbered list so I can pick what to port. For each entry, tell me what changes for me, whether it fits Pi Code’s native Pi workflow, and any notable dependencies, effort, or regressions to watch for. Flag changes that are already present or not relevant separately. Link to the upstream PRs or commits for the strongest candidates.
+Give me a TL;DR of the user-visible features, workflow improvements, and important fixes that are not already present. Group related changes into a short numbered list so I can pick what to port. For each entry, tell me what changes for me, whether it fits L3’s native Pi workflow, and any notable dependencies, effort, or regressions to watch for. Flag changes that are already present or not relevant separately. Link to the upstream PRs or commits for the strongest candidates.
 
-This is a review only. Do not modify the checkout, merge upstream, or port anything until I choose which items to bring over.`;
+This is a review only. Do not modify the checkout, merge upstream, or port anything until I choose which items to bring over. Once the chosen ports are complete, update L3_UPSTREAM_BASELINE in apps/web/src/state/l3UpstreamRelease.ts to the reviewed release tag and its exact upstream commit so the sidebar stops offering that release and the next review starts there.`;
 }
 
 function useSidebarT3UpstreamUpdate() {
   const gt = useGT();
-  const release = AsyncResult.getOrElse(useAtomValue(piCodeUpstreamReleaseAtom), () => null);
+  const release = AsyncResult.getOrElse(useAtomValue(l3UpstreamReleaseAtom), () => null);
   const environmentId = useAtomValue(localEnvironmentIdAtom);
   const openDraft = useNewThreadHandler();
   const scratch = useScratchProject();
@@ -136,7 +136,7 @@ function useSidebarT3UpstreamUpdate() {
         forkProject ??
         (scratchEnvironment ? await scratch.openScratchProject(scratchEnvironment) : null);
       if (!project) {
-        if (!scratchEnvironment) throw new Error(gt("Connect to the Pi Code environment first."));
+        if (!scratchEnvironment) throw new Error(gt("Connect to the L3 environment first."));
         return;
       }
       await openDraft(scopeProjectRef(project.environmentId, project.id), {
@@ -158,15 +158,15 @@ function useSidebarT3UpstreamUpdate() {
   return { release, startReview };
 }
 
-export function useSidebarPiCodeUpdates() {
+export function useSidebarL3Updates() {
   return { cli: useSidebarPiCliUpdate(), upstream: useSidebarT3UpstreamUpdate() };
 }
 
-export function SidebarPiCodeUpdates({
+export function SidebarL3Updates({
   updates: { cli, upstream },
   otherUpdate,
 }: {
-  readonly updates: ReturnType<typeof useSidebarPiCodeUpdates>;
+  readonly updates: ReturnType<typeof useSidebarL3Updates>;
   readonly otherUpdate?: { label: string; run: () => void };
 }) {
   const gt = useGT();
@@ -253,8 +253,8 @@ export function SidebarPiCodeUpdates({
                   </div>
                   <p className="text-muted-foreground text-xs">
                     {gt(
-                      "Pi Code is based on {version}. Open an unsent draft to review what to port.",
-                      { version: PI_CODE_UPSTREAM_BASELINE.version },
+                      "L3 is based on {version}. Open an unsent draft to review what to port.",
+                      { version: L3_UPSTREAM_BASELINE.version },
                     )}
                   </p>
                 </div>

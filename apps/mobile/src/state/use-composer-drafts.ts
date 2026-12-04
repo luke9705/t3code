@@ -23,6 +23,7 @@ import {
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
+import * as HashMap from "effect/HashMap";
 import * as Schema from "effect/Schema";
 import { useEffect, useState } from "react";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
@@ -562,10 +563,27 @@ const EMPTY_DRAFT: ComposerDraft = {
   attachments: [],
 };
 
-export const composerDraftsAtom = Atom.make<Record<string, ComposerDraft>>({}).pipe(
-  Atom.keepAlive,
-  Atom.withLabel("mobile:composer-drafts"),
-);
+const draftMapAtom = Atom.make(HashMap.empty<string, ComposerDraft>()).pipe(Atom.keepAlive);
+type DraftMetadata = Pick<ComposerDraft, "modelSelection" | "attachments" | "project">;
+const metadataOf = ({ modelSelection, attachments, project }: ComposerDraft): DraftMetadata => ({
+  modelSelection,
+  attachments,
+  project,
+});
+const draftMetadataAtom = Atom.make(HashMap.empty<string, DraftMetadata>()).pipe(Atom.keepAlive);
+// Persistence, hydration and bulk operations still exchange immutable record snapshots.
+export const composerDraftsAtom = Atom.writable(
+  (get): Record<string, ComposerDraft> => Object.fromEntries(get(draftMapAtom)),
+  (ctx, drafts: Record<string, ComposerDraft>) =>
+    Atom.batch(() => {
+      const entries = Object.entries(drafts);
+      ctx.set(draftMapAtom, HashMap.fromIterable(entries));
+      ctx.set(
+        draftMetadataAtom,
+        HashMap.fromIterable(entries.map(([key, draft]) => [key, metadataOf(draft)] as const)),
+      );
+    }),
+).pipe(Atom.keepAlive, Atom.withLabel("mobile:composer-drafts"));
 
 /**
  * Whether persisted drafts have merged in. Hydration starts with the app's
@@ -692,7 +710,9 @@ function normalizeDraft(draft: ComposerDraft | undefined): ComposerDraft {
 }
 
 export function getComposerDraftSnapshot(draftKey: string): ComposerDraft {
-  return normalizeDraft(appAtomRegistry.get(composerDraftsAtom)[draftKey]);
+  return normalizeDraft(
+    Option.getOrUndefined(HashMap.get(appAtomRegistry.get(draftMapAtom), draftKey)),
+  );
 }
 
 export function isComposerDraftEmpty(draft: ComposerDraft): boolean {
@@ -1388,14 +1408,30 @@ export function setStickyComposerModelSelection(modelSelection: ModelSelection):
 }
 
 export function setComposerDraftText(draftKey: string, value: string): void {
-  let removed: ReadonlyArray<DraftComposerAttachment> = [];
-  updateComposerDrafts((current) => {
-    const existing = normalizeDraft(current[draftKey]);
-    const context = referencedComposerContext(value, existing.context);
-    const draft = withReferencedContextFiles(existing, value, context);
-    removed = existing.attachments.filter((attachment) => !draft.attachments.includes(attachment));
-    return withComposerDraft(current, draftKey, draft);
+  const current = appAtomRegistry.get(draftMapAtom);
+  const existing = normalizeDraft(Option.getOrUndefined(HashMap.get(current, draftKey)));
+  const context = referencedComposerContext(value, existing.context);
+  const draft = withReferencedContextFiles(existing, value, context);
+  const removed = existing.attachments.filter(
+    (attachment) => !draft.attachments.includes(attachment),
+  );
+  const remove = isEmptyDraft(draft) && draft.project === undefined;
+  Atom.batch(() => {
+    appAtomRegistry.set(
+      draftMapAtom,
+      remove ? HashMap.remove(current, draftKey) : HashMap.set(current, draftKey, draft),
+    );
+    if (remove || !HashMap.has(current, draftKey) || existing.attachments !== draft.attachments) {
+      const metadata = appAtomRegistry.get(draftMetadataAtom);
+      appAtomRegistry.set(
+        draftMetadataAtom,
+        remove
+          ? HashMap.remove(metadata, draftKey)
+          : HashMap.set(metadata, draftKey, metadataOf(draft)),
+      );
+    }
   });
+  schedulePersistComposerState();
   scheduleUnusedComposerAttachmentCleanup(removed);
 }
 
@@ -1651,8 +1687,8 @@ export function subscribeComposerDraftModelReconciliation(input: {
   ) => Atom.Atom<AsyncResult.AsyncResult<EnvironmentShellState, unknown>>;
   readonly pendingThreadIdsAtom: (environmentId: EnvironmentId) => Atom.Atom<ReadonlySet<ThreadId>>;
 }): () => void {
-  const draftsAtom = Atom.make(appAtomRegistry.get(composerDraftsAtom));
-  const unsubscribeDrafts = appAtomRegistry.subscribe(composerDraftsAtom, (drafts) =>
+  const draftsAtom = Atom.make(appAtomRegistry.get(draftMetadataAtom));
+  const unsubscribeDrafts = appAtomRegistry.subscribe(draftMetadataAtom, (drafts) =>
     input.registry.set(draftsAtom, drafts),
   );
   const threadKeysAtom = Atom.map(
@@ -1661,8 +1697,8 @@ export function subscribeComposerDraftModelReconciliation(input: {
   );
   const matchesAtom = Atom.make((get) => {
     const threadKeys = get(threadKeysAtom);
-    const matches: Array<readonly [string, ComposerDraft]> = [];
-    for (const [key, draft] of Object.entries(get(draftsAtom))) {
+    const matches: Array<readonly [string, DraftMetadata]> = [];
+    for (const [key, draft] of get(draftsAtom)) {
       if (!draft.modelSelection || isNewTaskDraftKey(key) || isQueuedEditDraftKey(key)) continue;
       const ref = parseScopedThreadKey(key);
       if (!ref || !threadKeys.has(key)) continue;
@@ -1693,8 +1729,9 @@ export function subscribeComposerDraftModelReconciliation(input: {
       updateComposerDrafts((current) => {
         let next = current;
         for (const [key, matchedDraft] of matches) {
-          if (next[key] !== matchedDraft) continue;
-          const { modelSelection: _modelSelection, ...draft } = matchedDraft;
+          const latest = next[key];
+          if (!latest || latest.modelSelection !== matchedDraft.modelSelection) continue;
+          const { modelSelection: _modelSelection, ...draft } = latest;
           next = withComposerDraft(next, key, draft);
         }
         return next;
@@ -2144,7 +2181,7 @@ export async function clearComposerDraftsEnvironment(environmentId: EnvironmentI
 }
 
 const composerDraftAtom = Atom.family((draftKey: string) =>
-  Atom.make((get) => get(composerDraftsAtom)[draftKey] ?? EMPTY_DRAFT),
+  Atom.make((get) => Option.getOrElse(HashMap.get(get(draftMapAtom), draftKey), () => EMPTY_DRAFT)),
 );
 const EMPTY_DRAFT_ATOM = Atom.make(EMPTY_DRAFT);
 
@@ -2157,17 +2194,17 @@ function sameDrafts(a: ComposerDraftsByKey, b: ComposerDraftsByKey): boolean {
 export const questionAttachmentDraftsAtom = Atom.family((prefix: string) =>
   Atom.make((get): ComposerDraftsByKey => {
     if (prefix === "") return EMPTY_DRAFTS;
-    const matching = Object.entries(get(composerDraftsAtom)).filter(([key]) =>
-      key.startsWith(prefix),
-    );
+    const matching = Array.from(HashMap.keys(get(draftMetadataAtom)))
+      .filter((key) => key.startsWith(prefix))
+      .map((key) => [key, get(composerDraftAtom(key))] as const);
     return matching.length === 0 ? EMPTY_DRAFTS : Object.fromEntries(matching);
   }).pipe(Atom.withEquality(sameDrafts)),
 );
 
 export const newTaskComposerDraftsAtom = Atom.make((get): ComposerDraftsByKey => {
-  const matching = Object.entries(get(composerDraftsAtom)).filter(([key]) =>
-    isNewTaskDraftKey(key),
-  );
+  const matching = Array.from(HashMap.keys(get(draftMetadataAtom)))
+    .filter(isNewTaskDraftKey)
+    .map((key) => [key, get(composerDraftAtom(key))] as const);
   return matching.length === 0 ? EMPTY_DRAFTS : Object.fromEntries(matching);
 }).pipe(Atom.withEquality(sameDrafts));
 
@@ -2175,7 +2212,7 @@ type ComposerDraftUploadSource = Pick<ComposerDraft, "attachments" | "project">;
 type ComposerDraftUploadSources = Readonly<Record<string, ComposerDraftUploadSource>>;
 export const composerDraftUploadSourcesAtom = Atom.make((get): ComposerDraftUploadSources =>
   Object.fromEntries(
-    Object.entries(get(composerDraftsAtom)).map(([key, draft]) => [
+    Array.from(get(draftMetadataAtom), ([key, draft]) => [
       key,
       { attachments: draft.attachments, project: draft.project },
     ]),

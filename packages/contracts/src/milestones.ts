@@ -118,7 +118,7 @@ export const MilestoneEvent = Schema.Union([
     type: Schema.Literal("workflow.input_resolved"),
     step: TrimmedNonEmptyString,
     /** `cancelled` when the run ended with the question still open. */
-    resolution: Schema.Literals(["answered", "expired", "cancelled"]),
+    resolution: Schema.Literals(["answered", "expired", "cancelled", "withdrawn"]),
   }),
   Schema.Struct({
     ...MilestoneEnvelope.fields,

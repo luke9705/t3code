@@ -8,7 +8,7 @@ import type { Nodes } from "hast";
 
 import { markdownTree } from "~/markdown/wordsHast";
 
-import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
+import { indexMinimapRows, type MessagesTimelineRow } from "./MessagesTimeline.logic";
 
 export interface TimelineMinimapItem {
   readonly id: string;
@@ -20,41 +20,26 @@ export interface TimelineMinimapItem {
 export function deriveTimelineMinimapItems(
   rows: ReadonlyArray<MessagesTimelineRow>,
 ): TimelineMinimapItem[] {
-  const items: TimelineMinimapItem[] = [];
-  for (let index = 0; index < rows.length; index += 1) {
-    const row = rows[index];
-    if (row?.kind !== "message" || row.message.role !== "user") {
-      continue;
-    }
-
-    items.push({
-      id: row.id,
-      rowIndex: index,
-      userText: isAttachmentOnlyBootstrapPrompt(row.message.text) ? "" : row.message.text,
-      assistantText: resolveFinalAssistantTextForTurn(rows, index),
-    });
-  }
-  return items;
+  const minimap = indexMinimapRows(rows);
+  return minimap.userRows.map((_, index) => timelineMinimapItemAt(rows, minimap, index)!);
 }
 
-function resolveFinalAssistantTextForTurn(
+export function timelineMinimapItemAt(
   rows: ReadonlyArray<MessagesTimelineRow>,
-  userRowIndex: number,
-) {
-  let finalAssistantText: string | null = null;
-  for (let index = userRowIndex + 1; index < rows.length; index += 1) {
-    const row = rows[index];
-    if (row?.kind !== "message") {
-      continue;
-    }
-    if (row.message.role === "user") {
-      break;
-    }
-    if (row.message.role === "assistant") {
-      finalAssistantText = row.message.text ?? null;
-    }
-  }
-  return finalAssistantText;
+  minimap: ReturnType<typeof indexMinimapRows>,
+  index: number,
+): TimelineMinimapItem | null {
+  const rowIndex = minimap.userRows[index];
+  if (rowIndex === undefined) return null;
+  const row = rows[rowIndex];
+  if (row?.kind !== "message") return null;
+  const assistant = rows[minimap.assistantRows[index]!];
+  return {
+    id: row.id,
+    rowIndex,
+    userText: isAttachmentOnlyBootstrapPrompt(row.message.text) ? "" : row.message.text,
+    assistantText: assistant?.kind === "message" ? assistant.message.text : null,
+  };
 }
 
 // Elements whose children run together; every other element is separated by a space.

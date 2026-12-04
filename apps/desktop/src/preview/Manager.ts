@@ -5,8 +5,10 @@ import {
   DesktopPreviewAnnotationVoiceEventSchema,
   DesktopPreviewRecordingInputSchema,
   DESKTOP_PREVIEW_RECORDING_CAPTURE_TRIGGER,
+  DEFAULT_BROWSER_DOWNLOAD_LOCATION,
 } from "@t3tools/contracts";
 import type {
+  BrowserDownloadLocation,
   DesktopPreviewAnnotationTheme,
   DesktopPreviewAnnotationVoiceConfig,
   DesktopPreviewAnnotationVoiceState,
@@ -36,6 +38,7 @@ import {
   type Session,
   clipboard,
   nativeImage,
+  session as electronSessions,
   shell,
   webContents,
 } from "electron";
@@ -71,6 +74,7 @@ import {
   PREVIEW_ANNOTATION_VOICE_EVENT_CHANNEL,
   PREVIEW_PICTURE_IN_PICTURE_FRAME_CHANNEL,
 } from "../ipc/channels.ts";
+import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 import * as PreviewPasskeys from "./Passkeys.ts";
 import * as BrowserSession from "./BrowserSession.ts";
@@ -3937,6 +3941,7 @@ export class PreviewManager extends Context.Service<
   PreviewManager,
   {
     readonly setMainWindow: (window: BrowserWindow) => Effect.Effect<void, PreviewManagerError>;
+    readonly setDownloadLocation: (location: BrowserDownloadLocation) => Effect.Effect<void>;
     readonly setForwardedShortcuts: (
       shortcuts: ReadonlyArray<PreviewForwardedShortcut>,
     ) => Effect.Effect<void>;
@@ -4052,15 +4057,28 @@ export const make = Effect.gen(function* PreviewManagerMake() {
   const browserSession = yield* BrowserSession.BrowserSession;
   const browserHost = yield* DesktopBrowserHost.DesktopBrowserHost;
   const passkeys = yield* PreviewPasskeys.PreviewPasskeys;
+  const clientSettings = yield* DesktopClientSettings.DesktopClientSettings;
+  const savedSettings = yield* clientSettings.get.pipe(
+    Effect.catch((cause) =>
+      Effect.logWarning("could not read preview download location", { cause }).pipe(
+        Effect.as(Option.none()),
+      ),
+    ),
+  );
+  let downloadLocation =
+    Option.getOrUndefined(savedSettings)?.browserDownloadLocation ??
+    DEFAULT_BROWSER_DOWNLOAD_LOCATION;
   const downloadSessions = new WeakSet<Electron.Session>();
+  const previewDownloadRenderers = new WeakSet<Electron.WebContents>();
+  let previewSaveDialogInstalled = false;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const runForkDownload = Effect.runForkWith(yield* Effect.context<never>());
-  const copyToDownloads = Effect.fn("PreviewManager.copyToDownloads")(function* (
+  const copyToDownloadLocation = Effect.fn("PreviewManager.copyToDownloadLocation")(function* (
     source: string,
     fileName: string,
   ) {
-    const directory = app.getPath("downloads");
+    const directory = app.getPath(downloadLocation);
     const extension = path.extname(fileName);
     const stem = path.basename(fileName, extension) || "download";
     for (let attempt = 0; attempt < 100; attempt += 1) {
@@ -4071,7 +4089,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
       if (yield* fileSystem.exists(target)) continue;
       const copied = yield* Effect.tryPromise({
         try: () => NodeFSP.copyFile(source, target, NodeFSP.constants.COPYFILE_EXCL),
-        catch: (cause) => new PreviewOperationError({ operation: "copyToDownloads", cause }),
+        catch: (cause) => new PreviewOperationError({ operation: "copyToDownloadLocation", cause }),
       }).pipe(
         Effect.as(true),
         Effect.catchIf(
@@ -4095,7 +4113,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
       item.once("done", (_doneEvent, state) => {
         if (state !== "completed") return;
         runForkDownload(
-          copyToDownloads(item.getSavePath(), item.getFilename()).pipe(
+          copyToDownloadLocation(item.getSavePath(), item.getFilename()).pipe(
             Effect.catch((error) =>
               Effect.logWarning("preview download copy failed", { cause: error }),
             ),
@@ -4111,7 +4129,25 @@ export const make = Effect.gen(function* PreviewManagerMake() {
   );
 
   return PreviewManager.of({
-    setMainWindow: operations.setMainWindow,
+    setMainWindow: Effect.fn("PreviewManager.setMainWindowWithDownloads")(function* (window) {
+      yield* operations.setMainWindow(window);
+      if (window.isDestroyed()) return;
+      previewDownloadRenderers.add(window.webContents);
+      if (previewSaveDialogInstalled) return;
+      previewSaveDialogInstalled = true;
+      electronSessions.defaultSession.on("will-download", (_event, item, source) => {
+        if (!previewDownloadRenderers.has(source)) return;
+        const url = URL.parse(item.getURL());
+        if (url?.pathname !== "/api/preview-stream/download") return;
+        const name = path.basename(item.getFilename());
+        item.setSaveDialogOptions({ defaultPath: path.join(app.getPath(downloadLocation), name) });
+      });
+    }),
+    setDownloadLocation: Effect.fn("PreviewManager.setDownloadLocation")((location) =>
+      Effect.sync(() => {
+        downloadLocation = location;
+      }),
+    ),
     setForwardedShortcuts: operations.setForwardedShortcuts,
     getBrowserSession: Effect.fn("PreviewManager.getBrowserSession")(
       function* (scope, persistent, namespace) {

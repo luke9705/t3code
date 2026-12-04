@@ -677,8 +677,7 @@ describe("deriveMessagesTimelineRows", () => {
         supportsConversationRollback: false,
       });
 
-    // Only compacting on return holds a sent message back, so only it speaks through the working
-    // row; the others keep their live divider.
+    // Every trigger keeps its live divider, the same one a typed /compact shows.
     for (const [reason, live, title] of [
       [
         "beforeCacheExpires",
@@ -689,7 +688,11 @@ describe("deriveMessagesTimelineRows", () => {
         },
         "Auto-compacted before cache expiry",
       ],
-      ["onReturn", { kind: "working", compacting: true }, "Context compacted before sending"],
+      [
+        "onReturn",
+        { kind: "context-compaction", active: true, label: "Compacting…" },
+        "Context compacted before sending",
+      ],
       [undefined, { kind: "context-compaction", active: true }, undefined],
     ] as const) {
       const prompt = compactPrompt(reason);

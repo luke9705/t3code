@@ -29,7 +29,6 @@ import * as DesktopBackendManager from "../../backend/DesktopBackendManager.ts";
 import * as DesktopBackendPool from "../../backend/DesktopBackendPool.ts";
 import * as DesktopLocalEnvironmentAuth from "../../backend/DesktopLocalEnvironmentAuth.ts";
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
-import * as DesktopPrimaryPaste from "../../app/DesktopPrimaryPaste.ts";
 import * as DesktopAppSettings from "../../settings/DesktopAppSettings.ts";
 import * as DesktopWslBackend from "../../wsl/DesktopWslBackend.ts";
 import * as DesktopWslEnvironment from "../../wsl/DesktopWslEnvironment.ts";
@@ -76,24 +75,6 @@ export const getAppBranding = DesktopIpc.makeSyncIpcMethod({
   handler: Effect.fn("desktop.ipc.window.getAppBranding")(function* () {
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
     return environment.branding;
-  }),
-});
-
-export const getSystemLocale = DesktopIpc.makeSyncIpcMethod({
-  channel: IpcChannels.GET_SYSTEM_LOCALE_CHANNEL,
-  result: Schema.String,
-  handler: Effect.fn("desktop.ipc.window.getSystemLocale")(function* () {
-    const electronApp = yield* ElectronApp.ElectronApp;
-    return yield* electronApp.systemLocale;
-  }),
-});
-
-export const getPrimaryPasteEnabled = DesktopIpc.makeSyncIpcMethod({
-  channel: IpcChannels.GET_PRIMARY_PASTE_ENABLED_CHANNEL,
-  result: Schema.Boolean,
-  handler: Effect.fn("desktop.ipc.window.getPrimaryPasteEnabled")(function* () {
-    const primaryPaste = yield* DesktopPrimaryPaste.DesktopPrimaryPaste;
-    return primaryPaste.enabled;
   }),
 });
 

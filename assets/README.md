@@ -1,5 +1,7 @@
 # Brand icons
 
+L3 uses the kangaroo from [Twemoji](https://github.com/jdecked/twemoji/blob/v16.0.1/assets/svg/1f998.svg) (Copyright Twitter, Inc. and other contributors, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). The original SVG is in `l3/kangaroo.svg`; L3 uses it on a dark tile with surface-specific padding. The upstream icon projects below are retained.
+
 The three Icon Composer projects are the source of truth for full application icons:
 
 - `dev/app-icon.icon`

@@ -40,7 +40,7 @@ import {
   shouldContinueDesktopUpdateCheckAnimation,
   shouldShowDesktopUpdateCheckIcon,
 } from "./DesktopUpdateStatusIcon";
-import { SidebarPiCodeUpdates } from "./SidebarPiCodeUpdates";
+import { SidebarL3Updates } from "./SidebarL3Updates";
 import { SidebarUpdateReleaseNotes } from "./SidebarUpdateReleaseNotes";
 import { SidebarUpdateCapsule } from "./SidebarUpdateCapsule";
 import { UpdateEverythingDialog } from "./UpdateEverythingDialog";
@@ -199,9 +199,9 @@ export async function installLocalUpdate(
 }
 
 export function SidebarUpdatePill({
-  piCodeUpdates,
+  l3Updates,
 }: {
-  readonly piCodeUpdates?: ComponentProps<typeof SidebarPiCodeUpdates>["updates"];
+  readonly l3Updates?: ComponentProps<typeof SidebarL3Updates>["updates"];
 }) {
   const state = useDesktopUpdateState();
   const gt = useGT();
@@ -411,9 +411,9 @@ export function SidebarUpdatePill({
     );
   };
 
-  const hasPiCodeUpdates = piCodeUpdates?.cli || piCodeUpdates?.upstream;
+  const hasL3Updates = l3Updates?.cli || l3Updates?.upstream;
   if (
-    !hasPiCodeUpdates &&
+    !hasL3Updates &&
     (!isElectron || !state?.enabled) &&
     !runsEverything &&
     !isRunningEverything
@@ -478,11 +478,11 @@ export function SidebarUpdatePill({
     );
   }
 
-  if (hasPiCodeUpdates && piCodeUpdates) {
+  if (hasL3Updates && l3Updates) {
     return (
       <>
-        <SidebarPiCodeUpdates
-          updates={piCodeUpdates}
+        <SidebarL3Updates
+          updates={l3Updates}
           {...(!isInteractionDisabled && (runsEverything || showUpdateDetails)
             ? { otherUpdate: { label: tooltip, run: () => void handleAction() } }
             : {})}
