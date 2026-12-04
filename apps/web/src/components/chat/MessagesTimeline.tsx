@@ -254,6 +254,7 @@ interface MessagesTimelineProps {
   onOpenWorktreeSetupTerminal?: (terminalId: string) => void;
   isPreparingWorktree?: boolean;
   isCompacting?: boolean;
+  extensionCompactionActive?: boolean;
   awaitingUser?: "approval" | "input" | null;
   /** Which request is waiting, so a second one of the same kind is announced too. */
   awaitingRequestId?: string | null;
@@ -386,6 +387,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onOpenWorktreeSetupTerminal,
   isPreparingWorktree = false,
   isCompacting = false,
+  extensionCompactionActive = false,
   awaitingUser = null,
   awaitingRequestId = null,
   listRef,
@@ -780,6 +782,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       expandedAttemptIds: visibleExpandedAttemptIds,
       expandedWorkGroupIds,
       isWorking,
+      extensionCompactionActive,
       runlessWorkActive,
       activeTurnStartedAt,
       turnDiffSummaries,

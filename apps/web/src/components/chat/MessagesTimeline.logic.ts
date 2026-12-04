@@ -1620,6 +1620,7 @@ export function deriveMessagesTimelineRows(
     expandedAttemptIds?: ReadonlySet<RunAttemptId>;
     expandedWorkGroupIds?: ReadonlySet<string>;
     isWorking: boolean;
+    extensionCompactionActive?: boolean;
     /** Native subagent work has no app run; runless entries form the live response. */
     runlessWorkActive?: boolean;
     activeTurnStartedAt?: string | null;
@@ -2392,7 +2393,16 @@ export function deriveMessagesTimelineRows(
   if (input.isWorking && !hasWorkingRow && activeTurnHeaderIndex === timelineEntries.length) {
     appendWorkingRow();
   }
-  if (
+  if (input.extensionCompactionActive && !hasActiveCompaction) {
+    nextRows.push({
+      kind: "context-compaction",
+      id: "extension-compaction",
+      createdAt: latestTimelineEntry?.createdAt ?? input.activeTurnStartedAt ?? "",
+      label: resolve(msg("Compacting context")),
+      tokenCounts: null,
+      active: true,
+    });
+  } else if (
     input.isWorking &&
     input.latestRun?.turnEnded !== true &&
     !replyIsStreaming &&

@@ -38,10 +38,13 @@ import type { ThreadNowItem } from "./ThreadNow";
 
 export function extensionStatusBannerItem(
   statuses: NonNullable<OrchestrationV2ProviderSession["extensionStatuses"]>,
+  reserveSpace: boolean,
 ): ComposerBannerStackItem | null {
-  if (statuses.length === 0) return null;
+  const hidden = statuses.length === 0;
+  if (hidden && !reserveSpace) return null;
   return {
     id: "pi-extension-status",
+    hidden,
     variant: "default",
     icon: <span>▸</span>,
     title: (

@@ -2736,6 +2736,9 @@ export default function ChatView(props: ChatViewProps) {
     messages,
   );
   const extensionStatuses = deriveProviderExtensionStatuses(serverProjection);
+  const extensionCompactionActive =
+    selectedProvider === "pi" &&
+    extensionStatuses.some(({ key }) => key === PI_BOUNDARY_COMPACTION_STATUS);
   const canBackgroundPiWork =
     canOperateThread &&
     isServerThread &&
@@ -2848,6 +2851,7 @@ export default function ChatView(props: ChatViewProps) {
       (status) =>
         status.key !== PI_FOOTER_METRICS_STATUS &&
         status.key !== PI_CONTEXT_COMPOSITION_STATUS &&
+        status.key !== PI_BOUNDARY_COMPACTION_STATUS &&
         status.key !== "plan-mode" &&
         status !== piGoalStatus &&
         status !== piTrackingStatus,
@@ -2862,7 +2866,10 @@ export default function ChatView(props: ChatViewProps) {
         .join(" · ");
       if (text) visibleStatuses.push({ key: "lean-jobs", text });
     }
-    const extensionStatusBanner = extensionStatusBannerItem(visibleStatuses);
+    const extensionStatusBanner = extensionStatusBannerItem(
+      visibleStatuses,
+      selectedProvider === "pi" && isWorking,
+    );
     const extensionStatusItems = extensionStatusBanner === null ? [] : [extensionStatusBanner];
     const usageLimitsItems = usageLimitsBanner === null ? [] : [usageLimitsBanner];
     const projectCloneItems = projectCloneBannerItem === null ? [] : [projectCloneBannerItem];
@@ -3701,6 +3708,7 @@ export default function ChatView(props: ChatViewProps) {
                   hidePiModeCommands={selectedProvider === "pi"}
                   runlessWorkActive={runlessWorkStartedAt !== null}
                   isCompacting={isCompacting}
+                  extensionCompactionActive={extensionCompactionActive}
                   awaitingUser={
                     activePendingApproval !== null
                       ? "approval"
@@ -4495,6 +4503,7 @@ function NativePiProjectRefresh({
 
 const PI_FOOTER_METRICS_STATUS = "t3.pi.footer-metrics";
 const PI_CONTEXT_COMPOSITION_STATUS = "pi.context-composition";
+const PI_BOUNDARY_COMPACTION_STATUS = "context-compaction:boundary-status";
 
 /** Pi publishes its inspector partitions as `[name, tokens]` pairs; anything else is ignored. */
 function parsePiContextComposition(

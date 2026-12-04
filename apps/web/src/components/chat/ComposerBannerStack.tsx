@@ -17,6 +17,7 @@ export interface ComposerBannerStackItem {
   readonly id: string;
   readonly variant: ComposerBannerVariant;
   readonly group?: ComposerBannerGroup;
+  readonly hidden?: boolean;
   readonly icon: ReactNode;
   readonly title: ReactNode;
   readonly description?: ReactNode;
@@ -177,6 +178,7 @@ function NoticeCard({
     <ComposerBanner.Root
       role={item.variant === "error" || item.variant === "warning" ? "alert" : undefined}
       variant={item.variant}
+      className={item.hidden ? "invisible" : undefined}
       detached={detached}
       density="comfortable"
       data-chat-composer-collapsed-controls="true"
